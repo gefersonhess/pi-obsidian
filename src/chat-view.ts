@@ -1,15 +1,12 @@
 import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import type PiAgentPlugin from "./main";
-import type { ChatState } from "./protocol";
+import { NoteChat } from "./note-chat";
 import type { SessionRecord } from "./session-index";
 
 export const CHAT_VIEW = "pi-agent-chat";
 
 export class ChatView extends ItemView {
-	private note: TFile | null = null;
-	private conversationId: number | undefined;
-	private state: ChatState = { blocks: [], busy: false };
-	private unwatch: (() => Promise<void>) | undefined;
+	private chat: NoteChat;
 	private titleEl!: HTMLElement;
 	private pickerEl!: HTMLButtonElement;
 	private messagesEl!: HTMLElement;
@@ -22,6 +19,7 @@ export class ChatView extends ItemView {
 		private readonly plugin: PiAgentPlugin,
 	) {
 		super(leaf);
+		this.chat = new NoteChat(plugin.agent, plugin.sessions, () => this.render());
 	}
 
 	getViewType(): string {
@@ -47,7 +45,7 @@ export class ChatView extends ItemView {
 		this.titleEl = titleRow.createSpan("pi-agent-note");
 		const newButton = titleRow.createEl("button", { cls: "pi-agent-icon-button", attr: { "aria-label": "New conversation" } });
 		setIcon(newButton, "plus");
-		newButton.onclick = () => void this.startNew();
+		newButton.onclick = () => void this.chat.startNew().then(() => this.inputEl.focus());
 		this.pickerEl = header.createEl("button", { cls: "pi-agent-picker" });
 		this.pickerEl.onclick = (event) => this.openPicker(event);
 
@@ -64,119 +62,74 @@ export class ChatView extends ItemView {
 		const footer = composer.createDiv("pi-agent-footer");
 		this.statusEl = footer.createSpan("pi-agent-status");
 		this.sendEl = footer.createEl("button", { cls: "mod-cta", text: "Send" });
-		this.sendEl.onclick = () => void (this.state.busy ? this.stop() : this.send());
+		this.sendEl.onclick = () => void (this.chat.state.busy ? this.chat.stop() : this.send());
 
+		this.render();
 		this.showNote(this.app.workspace.getActiveFile());
 		void this.plugin.agent
 			.start()
-			.then((ready) => this.statusEl.setText(`${ready.model ?? "no default model"} · ${ready.extensions.length} pi plugins`))
+			.then((ready) => this.statusEl.setText(`${ready.model ?? "no default model"} · ${ready.extensions.length} pi plugins · ${ready.resources.skills.length} skills`))
 			.catch((error: Error) => this.statusEl.setText(`Agent not running: ${error.message.slice(0, 120)}`));
 	}
 
 	async onClose(): Promise<void> {
-		await this.detach();
+		await this.chat.dispose();
 	}
 
 	showNote(note: TFile | null): void {
-		if (!note || note.extension !== "md" || note.path === this.note?.path) return;
-		this.note = note;
-		this.titleEl?.setText(`· ${note.basename}`);
-		void this.open(this.plugin.sessions.forNote(note.path)[0]);
+		if (note?.extension !== "md") return;
+		void this.chat.showNote(note.path).catch((error: Error) => new Notice(`pi: ${error.message}`));
 	}
 
-	async open(record: SessionRecord | undefined): Promise<void> {
-		await this.detach();
-		this.conversationId = record?.conversationId;
-		this.render({ blocks: [], busy: false });
-		this.updatePicker();
-		if (record && this.note) await this.attach(record.conversationId);
-	}
-
-	private async attach(conversationId: number): Promise<void> {
-		const note = this.note!;
-		const id = await this.plugin.agent.conversation(conversationId, note.path);
-		if (id !== conversationId) {
-			this.plugin.sessions.remove(conversationId);
-			this.plugin.sessions.add(id, note.path);
-		}
-		this.conversationId = id;
-		this.unwatch = await this.plugin.agent.watch(id, (state) => {
-			if (this.conversationId === id) this.render(state);
-		});
-		this.updatePicker();
-	}
-
-	private async detach(): Promise<void> {
-		const unwatch = this.unwatch;
-		this.unwatch = undefined;
-		await unwatch?.().catch(() => undefined);
-	}
-
-	private async startNew(): Promise<void> {
-		await this.open(undefined);
-		this.inputEl.focus();
+	open(record: SessionRecord): Promise<void> {
+		return this.chat.open(record);
 	}
 
 	private async send(): Promise<void> {
 		const text = this.inputEl.value.trim();
-		if (!text || !this.note) return;
+		if (!text) return;
 		this.inputEl.value = "";
 		try {
-			if (this.conversationId === undefined || !this.unwatch) {
-				const id = await this.plugin.agent.conversation(this.conversationId, this.note.path);
-				if (!this.plugin.sessions.get(id)) this.plugin.sessions.add(id, this.note.path);
-				await this.attach(id);
-			}
-			this.plugin.sessions.recordPrompt(this.conversationId!, text);
-			this.updatePicker();
-			await this.plugin.agent.prompt(this.conversationId!, text);
+			await this.chat.send(text);
 		} catch (error) {
 			this.inputEl.value = text;
 			new Notice(`pi: ${(error as Error).message}`);
 		}
 	}
 
-	private async stop(): Promise<void> {
-		if (this.conversationId !== undefined) await this.plugin.agent.abort(this.conversationId);
-	}
-
 	private openPicker(event: MouseEvent): void {
-		if (!this.note) return;
+		if (this.chat.notePath === undefined) return;
 		const menu = new Menu();
-		for (const record of this.plugin.sessions.forNote(this.note.path)) {
+		for (const record of this.chat.conversations()) {
 			menu.addItem((item) =>
 				item
 					.setTitle(`${record.title} · ${ago(record.updatedAt)}`)
-					.setChecked(record.conversationId === this.conversationId)
-					.onClick(() => void this.open(record)),
+					.setChecked(record.conversationId === this.chat.conversationId)
+					.onClick(() => void this.chat.open(record)),
 			);
 		}
 		menu.addSeparator();
-		menu.addItem((item) => item.setTitle("New conversation in this note").setIcon("plus").onClick(() => void this.startNew()));
+		menu.addItem((item) => item.setTitle("New conversation in this note").setIcon("plus").onClick(() => void this.chat.startNew()));
 		menu.addItem((item) => item.setTitle("Browse all conversations…").setIcon("search").onClick(() => this.plugin.browseConversations()));
 		menu.showAtMouseEvent(event);
 	}
 
-	private updatePicker(): void {
-		if (!this.note) return;
-		const count = this.plugin.sessions.forNote(this.note.path).length;
-		const current = this.conversationId === undefined ? undefined : this.plugin.sessions.get(this.conversationId);
-		const noun = count === 1 ? "conversation" : "conversations";
-		this.pickerEl.setText(`${current?.title ?? "New conversation"} · ${count} ${noun} in this note ▾`);
-	}
-
-	private render(state: ChatState): void {
-		this.state = state;
+	private render(): void {
+		if (!this.messagesEl) return;
+		const { notePath, state } = this.chat;
+		const count = this.chat.conversations().length;
+		this.titleEl.setText(notePath ? `· ${notePath.replace(/\.md$/, "").split("/").pop()}` : "");
+		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} in this note ▾`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		this.messagesEl.empty();
 		if (state.blocks.length === 0) {
-			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: "Start a conversation about this note." });
+			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: "Start a conversation about this note. /skill:name and your prompt templates work here." });
 		}
 		for (const block of state.blocks) {
 			if (block.kind === "user") this.messagesEl.createDiv({ cls: "pi-agent-user", text: block.text });
 			else if (block.kind === "tool") this.messagesEl.createDiv({ cls: `pi-agent-tool is-${block.status}`, text: `${toolMark[block.status]} ${block.text}` });
 			else if (block.kind === "notice") this.messagesEl.createDiv({ cls: "pi-agent-notice", text: block.text });
-			else void MarkdownRenderer.render(this.app, block.text, this.messagesEl.createDiv("pi-agent-assistant"), this.note?.path ?? "", this);
+			else void MarkdownRenderer.render(this.app, block.text, this.messagesEl.createDiv("pi-agent-assistant"), notePath ?? "", this);
 		}
 		if (state.busy) this.messagesEl.createDiv({ cls: "pi-agent-working", text: "pi is working…" });
 		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;

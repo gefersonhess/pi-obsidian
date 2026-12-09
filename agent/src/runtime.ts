@@ -6,6 +6,7 @@ import {
 	MemoryStorage,
 	type Conversation,
 	type ConversationId,
+	type Extension,
 	type ModelRef,
 	type Registry,
 	type Storage,
@@ -38,6 +39,8 @@ export interface RuntimeOptions {
 	models: Models;
 	model?: ModelRef;
 	attach?: AttachExtensions;
+	extensions?: Extension[];
+	expand?: (text: string) => string;
 }
 
 interface Workspace {
@@ -88,7 +91,7 @@ export class AgentRuntime {
 	async prompt(id: number, text: string): Promise<void> {
 		const conversation = await this.get(id);
 		const extensions = await this.extensions(this.main, conversation);
-		const content = await applyInput(extensions, text);
+		const content = await this.input(extensions, text);
 		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
 	}
 
@@ -108,7 +111,7 @@ export class AgentRuntime {
 				? await this.options.attach({ ...scratch, conversation, cwd: this.options.vault })
 				: undefined;
 			try {
-				const content = await applyInput(extensions, text);
+				const content = await this.input(extensions, text);
 				if (content === undefined) return "";
 				const settled = await (await conversation.submit({ type: "input", content }, context)).wait(context);
 				const watch = await conversation.watch(context);
@@ -127,6 +130,13 @@ export class AgentRuntime {
 		const attached = await Promise.allSettled(this.attached.values());
 		for (const result of attached) if (result.status === "fulfilled") await result.value.close();
 		await this.main.harness.close(context);
+	}
+
+	private async input(extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined, text: string): Promise<string | undefined> {
+		const result = extensions ? await (await extensions).input(text) : { action: "continue" as const };
+		if (result.action === "handled") return undefined;
+		const content = result.action === "transform" ? result.text : text;
+		return this.options.expand ? this.options.expand(content) : content;
 	}
 
 	private agent(instructions: string) {
@@ -154,27 +164,19 @@ export class AgentRuntime {
 
 async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise<Workspace> {
 	const registry = createRegistry();
-	registry.install(CodingTools);
+	const extensions = [CodingTools, ...(options.extensions ?? [])];
+	for (const extension of extensions) registry.install(extension);
 	const harness = await Harness.open(
 		storage,
 		{
 			models: options.models,
 			registry,
-			settings: { extensions: [CodingTools] },
+			settings: { extensions },
 			env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? options.vault }),
 		},
 		context,
 	);
 	return { harness, registry };
-}
-
-async function applyInput(
-	extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined,
-	text: string,
-): Promise<string | undefined> {
-	const result = extensions ? await (await extensions).input(text) : { action: "continue" as const };
-	if (result.action === "handled") return undefined;
-	return result.action === "transform" ? result.text : text;
 }
 
 function noteInstructions(vault: string, notePath: string): string {

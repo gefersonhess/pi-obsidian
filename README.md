@@ -15,6 +15,9 @@ The helper:
 - loads your pi plugins (the `packages` and `extensions` in `settings.json`, and everything in
   `~/.pi/agent/extensions/`) through
   [`@elflodge/pi-durable-extension-adapter`](https://www.npmjs.com/package/@elflodge/pi-durable-extension-adapter),
+- adds what pi puts in its system prompt: your `AGENTS.md` context files, `SYSTEM.md` and
+  `APPEND_SYSTEM.md`, and the list of your skills,
+- expands `/skill:name` and your prompt templates (`/template args`) in chat and quick prompts, as pi does,
 - gives the agent pi-durable's `read`, `write`, `edit` and `bash` tools, working in the vault folder.
 
 Each conversation is told which note it belongs to. The plugin keeps the note → conversation list
@@ -49,10 +52,9 @@ the plugin settings (`which node`).
 
 ## Limits
 
-- pi-durable builds its own system prompt, so pi's skills, prompt templates and `AGENTS.md` files are
-  not loaded.
-- Plugin commands, shortcuts and UI dialogs (`ctx.ui`) don't run; the adapter treats them like pi's
-  print mode. Extensions can't register OAuth providers or virtual models; the rest of such an extension still loads.
+- Pop-up prompts from pi plugins (`ctx.ui.confirm`, `select`, `input`) never reach Obsidian: the adapter
+  runs plugins the way pi's print mode does, with no UI. Plugin slash commands don't run either.
+- pi's own built-in system prompt text is not used; pi-durable writes its own around the sections above. Extensions can't register OAuth providers or virtual models; the rest of such an extension still loads.
 - Project-local `.pi/extensions` in the vault are not loaded.
 - pi-durable and the adapter are both marked experimental, so the helper pins exact versions.
 
@@ -64,6 +66,7 @@ npm test        # builds, then runs unit tests and an end-to-end test of the hel
 npm run typecheck
 ```
 
-The end-to-end test starts the built helper with a temporary pi config dir, a fake
-OpenAI-compatible server and a local pi extension, and checks that a note conversation runs the
-extension's tool in the vault.
+The end-to-end tests start the built helper with a temporary pi config dir (extension, `AGENTS.md`,
+skill, prompt template) and a fake OpenAI-compatible server. One drives the helper's protocol
+directly; the other drives the sidebar's logic (`NoteChat`) through the plugin's client: per-note
+reuse, the picker, restarts, and quick prompts.

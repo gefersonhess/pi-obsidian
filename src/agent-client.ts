@@ -18,6 +18,7 @@ export interface ReadyInfo {
 	model: string | null;
 	extensions: string[];
 	failures: { source: string; message: string }[];
+	resources: { contextFiles: string[]; skills: string[]; prompts: string[] };
 }
 
 export class AgentClient {

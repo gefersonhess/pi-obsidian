@@ -1,11 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { HostProcess } from "../../src/host-process";
 import type { ChatState } from "../../src/protocol";
+import { fakePi, lastRole, type FakePi } from "../../test/fake-pi";
 
 const HOST = join(__dirname, "..", "host.js");
 
@@ -25,84 +23,39 @@ export default function (pi) {
 }
 `;
 
-let root: string;
-let server: Server;
+let pi: FakePi;
 let host: HostProcess;
-let stderr = "";
-const requests: Record<string, unknown>[] = [];
-
-function sse(chunks: object[]): string {
-	return [...chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`), "data: [DONE]\n\n"].join("");
-}
-
-function respond(body: Record<string, unknown>): string {
-	const messages = body.messages as { role: string }[];
-	const base = { id: "c", object: "chat.completion.chunk", created: 0, model: "fake-1" };
-	if (messages.at(-1)?.role !== "tool") {
-		return sse([
-			{ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "vault_stamp", arguments: "{}" } }] } }] },
-			{ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
-		]);
-	}
-	return sse([
-		{ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Stamped the vault." } }] },
-		{ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-	]);
-}
+let ready: Promise<Record<string, unknown>>;
 
 beforeAll(async () => {
-	root = await mkdtemp(join(tmpdir(), "pi-e2e-"));
-	const vault = join(root, "vault");
-	const agentDir = join(root, "pi-agent-dir");
-	await mkdir(vault);
-	await mkdir(join(agentDir, "extensions"), { recursive: true });
-	await writeFile(join(agentDir, "extensions", "stamp.js"), EXTENSION);
-
-	server = createServer((req, res) => {
-		let body = "";
-		req.on("data", (chunk) => (body += chunk));
-		req.on("end", () => {
-			const parsed = JSON.parse(body) as Record<string, unknown>;
-			requests.push(parsed);
-			res.writeHead(200, { "content-type": "text/event-stream" });
-			res.end(respond(parsed));
-		});
+	pi = await fakePi((body) => (lastRole(body) === "tool" ? { text: "Stamped the vault." } : { toolCall: "vault_stamp" }), {
+		"extensions/stamp.js": EXTENSION,
+		"AGENTS.md": "Always answer like a pirate.",
+		"skills/vault-tidy/SKILL.md": "---\nname: vault-tidy\ndescription: Tidies a vault folder\n---\nMove stray notes into Inbox.\n",
+		"prompts/stamp.md": "---\ndescription: Stamp a vault\n---\nStamp the vault for $1 please",
 	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const port = (server.address() as AddressInfo).port;
-
-	await writeFile(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-1" }));
-	await writeFile(
-		join(agentDir, "models.json"),
-		JSON.stringify({
-			providers: {
-				fake: { baseUrl: `http://127.0.0.1:${port}/v1`, api: "openai-completions", apiKey: "test", models: [{ id: "fake-1" }] },
-			},
-		}),
-	);
-
 	host = new HostProcess({
 		command: process.execPath,
-		args: [HOST, vault, join(root, "data")],
-		cwd: vault,
-		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" },
+		args: [HOST, pi.vault, join(pi.root, "data")],
+		cwd: pi.vault,
+		env: { ...process.env, PI_CODING_AGENT_DIR: pi.agentDir, PI_OFFLINE: "1", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" },
 	});
-	host.onRecord(() => undefined);
+	ready = new Promise((resolve, reject) => {
+		host.onRecord((record) => record.type === "ready" && resolve(record));
+		void host.closed().then(reject);
+	});
 }, 120_000);
 
 afterAll(async () => {
 	await host?.close();
-	server?.close();
-	await rm(root, { recursive: true, force: true });
+	pi?.close();
+	await rm(pi.root, { recursive: true, force: true });
 });
 
-it("runs a note conversation on pi-durable with the user's pi model and extensions", async () => {
-	const ready = await new Promise<Record<string, unknown>>((resolve, reject) => {
-		host.onRecord((record) => record.type === "ready" && resolve(record));
-		void host.closed().then(reject);
-	});
-	expect(ready).toMatchObject({ model: "fake/fake-1", failures: [] });
-	expect(ready.extensions).toEqual([expect.stringContaining("stamp.js")]);
+it("runs a note conversation on pi-durable with the user's pi model, extensions, context and prompt templates", async () => {
+	const info = await ready;
+	expect(info).toMatchObject({ model: "fake/fake-1", failures: [], resources: { skills: ["vault-tidy"], prompts: ["stamp"] } });
+	expect(info.extensions).toEqual([expect.stringContaining("stamp.js")]);
 
 	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Projects/Kickoff.md" });
 	const settled = new Promise<ChatState>((resolve) => {
@@ -115,14 +68,28 @@ it("runs a note conversation on pi-durable with the user's pi model and extensio
 		});
 	});
 	await host.request({ type: "watch", conversationId });
-	await host.request({ type: "prompt", conversationId, text: "stamp the vault" });
+	await host.request({ type: "prompt", conversationId, text: "/stamp Geferson" });
 	const state = await settled;
 
 	expect(state.blocks).toEqual([
-		{ kind: "user", text: "stamp the vault" },
+		{ kind: "user", text: "Stamp the vault for Geferson please" },
 		{ kind: "tool", text: "vault_stamp", status: "done" },
 		{ kind: "assistant", text: "Stamped the vault." },
 	]);
-	expect(await readFile(join(root, "vault", "stamp.md"), "utf8")).toBe("stamped by an extension");
-	expect(JSON.stringify(requests[0])).toContain("Projects/Kickoff.md");
+	expect(await readFile(join(pi.vault, "stamp.md"), "utf8")).toBe("stamped by an extension");
+	const firstRequest = JSON.stringify(pi.requests[0]);
+	expect(firstRequest).toContain("Projects/Kickoff.md");
+	expect(firstRequest).toContain("Always answer like a pirate.");
+	expect(firstRequest).toContain("<name>vault-tidy</name>");
 }, 120_000);
+
+it("expands /skill: commands into the skill's instructions", async () => {
+	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Inbox.md" });
+	const before = pi.requests.length;
+	await host.request({ type: "prompt", conversationId, text: "/skill:vault-tidy the Inbox folder" });
+	await expect.poll(() => pi.requests.length, { timeout: 20_000 }).toBeGreaterThan(before);
+	const sent = JSON.stringify(pi.requests[before]);
+	expect(sent).toContain('<skill name=\\"vault-tidy\\"');
+	expect(sent).toContain("Move stray notes into Inbox.");
+	expect(sent).toContain("the Inbox folder");
+}, 60_000);
