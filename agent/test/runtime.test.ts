@@ -1,0 +1,158 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatState } from "../../src/protocol";
+import { AgentRuntime, type AttachExtensions, type InputResult } from "../src/runtime";
+
+let vault: string;
+let faux: ReturnType<typeof fauxProvider>;
+const opened: AgentRuntime[] = [];
+
+beforeEach(async () => {
+	vault = await mkdtemp(join(tmpdir(), "pi-vault-"));
+	faux = fauxProvider();
+});
+
+afterEach(async () => {
+	for (const runtime of opened.splice(0)) await runtime.close();
+	await rm(vault, { recursive: true, force: true });
+});
+
+async function open(options: { attach?: AttachExtensions; db?: string } = {}): Promise<AgentRuntime> {
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const model = faux.getModel();
+	const runtime = await AgentRuntime.open({
+		vault,
+		storage: await openNodeSqliteStorage(options.db ?? join(vault, "pi.sqlite")),
+		models,
+		model: { provider: model.provider, modelId: model.id },
+		attach: options.attach,
+	});
+	opened.push(runtime);
+	return runtime;
+}
+
+async function settledState(runtime: AgentRuntime, id: number, send: () => Promise<void>): Promise<ChatState> {
+	let sawBusy = false;
+	let resolve!: (state: ChatState) => void;
+	const done = new Promise<ChatState>((r) => (resolve = r));
+	const stop = await runtime.watch(id, (state) => {
+		if (state.busy) sawBusy = true;
+		else if (sawBusy) resolve(state);
+	});
+	await send();
+	const state = await done;
+	await stop();
+	return state;
+}
+
+describe("AgentRuntime", () => {
+	it("answers a prompt in a note's conversation", async () => {
+		faux.setResponses([fauxAssistantMessage("Hello from pi")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Projects/Kickoff.md");
+
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "hi"));
+
+		expect(state.blocks).toEqual([
+			{ kind: "user", text: "hi" },
+			{ kind: "assistant", text: "Hello from pi" },
+		]);
+	});
+
+	it("tells the model which note the conversation belongs to", async () => {
+		let systemPrompt = "";
+		faux.setResponses([
+			(ctx) => {
+				systemPrompt = JSON.stringify(ctx);
+				return fauxAssistantMessage("ok");
+			},
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Projects/Kickoff.md");
+
+		await settledState(runtime, id, () => runtime.prompt(id, "hi"));
+
+		expect(systemPrompt).toContain("Projects/Kickoff.md");
+		expect(systemPrompt).toContain(vault);
+	});
+
+	it("keeps a conversation across restarts and reuses it by id", async () => {
+		faux.setResponses([fauxAssistantMessage("first answer")]);
+		const db = join(vault, "keep.sqlite");
+		const first = await open({ db });
+		const id = await first.conversation(undefined, "Note.md");
+		await settledState(first, id, () => first.prompt(id, "remember this"));
+		await first.close();
+		opened.splice(opened.indexOf(first), 1);
+
+		const second = await open({ db });
+		expect(await second.conversation(id, "Note.md")).toBe(id);
+		let history: ChatState | undefined;
+		const stop = await second.watch(id, (state) => (history = state));
+		await stop();
+
+		expect(history?.blocks.map((b) => b.text)).toEqual(["remember this", "first answer"]);
+	});
+
+	it("starts a new conversation for an unknown id", async () => {
+		const runtime = await open();
+		const id = await runtime.conversation(999_999, "Note.md");
+		expect(id).not.toBe(999_999);
+		expect(await runtime.conversation(id, "Note.md")).toBe(id);
+	});
+
+	it("runs tools in the vault and shows them", async () => {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("write", { path: "Inbox/todo.md", content: "- milk" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Wrote it"),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "add milk"));
+
+		expect(await readFile(join(vault, "Inbox/todo.md"), "utf8")).toBe("- milk");
+		expect(state.blocks).toContainEqual({ kind: "tool", text: "write Inbox/todo.md", status: "done" });
+		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "Wrote it" });
+	});
+
+	it("returns a quick prompt's answer after acting on the vault", async () => {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("write", { path: "quick.md", content: "x" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Created quick.md")]),
+		]);
+		const runtime = await open();
+
+		const answer = await runtime.quick("make a note", "Note.md");
+
+		expect(answer).toBe("Created quick.md");
+		expect(await readFile(join(vault, "quick.md"), "utf8")).toBe("x");
+	});
+
+	it("lets extensions transform or handle input", async () => {
+		const seen: string[] = [];
+		faux.setResponses([
+			(ctx) => {
+				seen.push(JSON.stringify(ctx.messages.at(-1)));
+				return fauxAssistantMessage("ok");
+			},
+		]);
+		const results: InputResult[] = [{ action: "handled" }, { action: "transform", text: "rewritten" }];
+		const runtime = await open({
+			attach: async () => ({ input: async () => results.shift()!, close: async () => {} }),
+		});
+		const id = await runtime.conversation(undefined, "Note.md");
+
+		await runtime.prompt(id, "/local-command");
+		await settledState(runtime, id, () => runtime.prompt(id, "original"));
+
+		expect(seen).toHaveLength(1);
+		expect(seen[0]).toContain("rewritten");
+	});
+});

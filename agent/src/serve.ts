@@ -1,0 +1,63 @@
+import type { Readable, Writable } from "node:stream";
+import type { AgentRuntime } from "./runtime";
+
+type Request = { id: string; type: string; [key: string]: unknown };
+
+export function serve(runtime: AgentRuntime, input: Readable, output: Writable): Promise<void> {
+	const watches = new Map<number, () => Promise<void>>();
+	const send = (record: object) => output.write(`${JSON.stringify(record)}\n`);
+
+	const handlers: Record<string, (request: Request) => Promise<unknown>> = {
+		conversation: async ({ conversationId, notePath }) => ({
+			conversationId: await runtime.conversation(conversationId as number | undefined, String(notePath)),
+		}),
+		watch: async ({ conversationId }) => {
+			const id = Number(conversationId);
+			if (watches.has(id)) return null;
+			watches.set(id, await runtime.watch(id, (state) => send({ type: "state", conversationId: id, state })));
+			return null;
+		},
+		unwatch: async ({ conversationId }) => {
+			const stop = watches.get(Number(conversationId));
+			watches.delete(Number(conversationId));
+			await stop?.();
+			return null;
+		},
+		prompt: ({ conversationId, text }) => runtime.prompt(Number(conversationId), String(text)).then(() => null),
+		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
+		quick: async ({ text, notePath }) => ({ answer: await runtime.quick(String(text), notePath as string | undefined) }),
+	};
+
+	const handle = async (request: Request) => {
+		const handler = handlers[request.type];
+		try {
+			if (!handler) throw new Error(`Unknown request ${request.type}`);
+			send({ type: "response", id: request.id, success: true, data: await handler(request) });
+		} catch (error) {
+			send({ type: "response", id: request.id, success: false, error: error instanceof Error ? error.message : String(error) });
+		}
+	};
+
+	return new Promise((resolve) => {
+		let buffer = "";
+		input.setEncoding("utf8");
+		input.on("data", (chunk: string) => {
+			buffer += chunk;
+			let newline: number;
+			while ((newline = buffer.indexOf("\n")) !== -1) {
+				const line = buffer.slice(0, newline).trim();
+				buffer = buffer.slice(newline + 1);
+				if (!line) continue;
+				try {
+					void handle(JSON.parse(line) as Request);
+				} catch {
+					send({ type: "response", success: false, error: "Malformed request" });
+				}
+			}
+		});
+		input.on("end", async () => {
+			await Promise.all([...watches.values()].map((stop) => stop()));
+			resolve();
+		});
+	});
+}

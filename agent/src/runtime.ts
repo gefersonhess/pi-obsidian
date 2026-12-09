@@ -1,0 +1,195 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
+import {
+	createRegistry,
+	Harness,
+	MemoryStorage,
+	type Conversation,
+	type ConversationId,
+	type ModelRef,
+	type Registry,
+	type Storage,
+} from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import type { ChatState } from "../../src/protocol";
+import { chatState, lastAnswer } from "./blocks";
+
+const context = BACKGROUND_CONTEXT;
+const WATCH_WINDOW = { min: 200, max: 400 };
+
+export type InputResult = { action: "continue" } | { action: "transform"; text: string } | { action: "handled" };
+
+export interface AttachedExtensions {
+	input(text: string): Promise<InputResult>;
+	close(): Promise<void>;
+}
+
+export type AttachExtensions = (target: {
+	harness: Harness;
+	conversation: Conversation;
+	registry: Registry;
+	cwd: string;
+}) => Promise<AttachedExtensions>;
+
+export interface RuntimeOptions {
+	vault: string;
+	storage: Storage;
+	models: Models;
+	model?: ModelRef;
+	attach?: AttachExtensions;
+}
+
+interface Workspace {
+	harness: Harness;
+	registry: Registry;
+}
+
+export class AgentRuntime {
+	private readonly attached = new Map<number, Promise<AttachedExtensions>>();
+
+	private constructor(
+		private readonly options: RuntimeOptions,
+		private readonly main: Workspace,
+	) {}
+
+	static async open(options: RuntimeOptions): Promise<AgentRuntime> {
+		const main = await openWorkspace(options, options.storage);
+		main.harness.resume();
+		return new AgentRuntime(options, main);
+	}
+
+	/** Opens the conversation with `id`, or a new one when it is absent or unknown, tied to `notePath`. */
+	async conversation(id: number | undefined, notePath: string): Promise<number> {
+		const instructions = noteInstructions(this.options.vault, notePath);
+		const existing = Number.isSafeInteger(id) ? await this.main.harness.conversation(id as ConversationId, context) : undefined;
+		if (existing) {
+			await existing.configure({ instructions }, context);
+			return existing.id;
+		}
+		const created = await this.main.harness.createConversation(
+			{ ownership: { kind: "ownerless" }, agent: this.agent(instructions) },
+			context,
+		);
+		return created.id;
+	}
+
+	async watch(id: number, listener: (state: ChatState) => void): Promise<() => Promise<void>> {
+		const watch = await (await this.get(id)).watch(context, WATCH_WINDOW);
+		listener(chatState(watch.value));
+		watch.start(async (call) => {
+			if (call.kind === "value") listener(chatState(call.value));
+		});
+		return async () => {
+			await watch.stop();
+		};
+	}
+
+	async prompt(id: number, text: string): Promise<void> {
+		const conversation = await this.get(id);
+		const extensions = await this.extensions(this.main, conversation);
+		const content = await applyInput(extensions, text);
+		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
+	}
+
+	async abort(id: number): Promise<void> {
+		await (await this.get(id)).abort(context);
+	}
+
+	/** Runs `text` in a conversation that is thrown away afterwards, and returns its answer. */
+	async quick(text: string, notePath: string | undefined): Promise<string> {
+		const scratch = await openWorkspace(this.options, new MemoryStorage());
+		try {
+			const conversation = await scratch.harness.createConversation(
+				{ ownership: { kind: "ownerless" }, agent: this.agent(quickInstructions(this.options.vault, notePath)) },
+				context,
+			);
+			const extensions = this.options.attach
+				? await this.options.attach({ ...scratch, conversation, cwd: this.options.vault })
+				: undefined;
+			try {
+				const content = await applyInput(extensions, text);
+				if (content === undefined) return "";
+				const settled = await (await conversation.submit({ type: "input", content }, context)).wait(context);
+				const watch = await conversation.watch(context);
+				const answer = lastAnswer(watch.value);
+				await watch.stop();
+				return answer || `No answer (${settled.status}).`;
+			} finally {
+				await extensions?.close();
+			}
+		} finally {
+			await scratch.harness.close(context);
+		}
+	}
+
+	async close(): Promise<void> {
+		const attached = await Promise.allSettled(this.attached.values());
+		for (const result of attached) if (result.status === "fulfilled") await result.value.close();
+		await this.main.harness.close(context);
+	}
+
+	private agent(instructions: string) {
+		return { instructions, cwd: this.options.vault, ...(this.options.model ? { model: this.options.model } : {}) };
+	}
+
+	private async get(id: number): Promise<Conversation> {
+		const conversation = await this.main.harness.conversation(id as ConversationId, context);
+		if (!conversation) throw new Error(`Unknown conversation ${id}`);
+		return conversation;
+	}
+
+	private extensions(workspace: Workspace, conversation: Conversation): Promise<AttachedExtensions> | undefined {
+		const attach = this.options.attach;
+		if (!attach) return undefined;
+		let attached = this.attached.get(conversation.id);
+		if (!attached) {
+			attached = attach({ ...workspace, conversation, cwd: this.options.vault });
+			attached.catch(() => this.attached.delete(conversation.id));
+			this.attached.set(conversation.id, attached);
+		}
+		return attached;
+	}
+}
+
+async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise<Workspace> {
+	const registry = createRegistry();
+	registry.install(CodingTools);
+	const harness = await Harness.open(
+		storage,
+		{
+			models: options.models,
+			registry,
+			settings: { extensions: [CodingTools] },
+			env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? options.vault }),
+		},
+		context,
+	);
+	return { harness, registry };
+}
+
+async function applyInput(
+	extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined,
+	text: string,
+): Promise<string | undefined> {
+	const result = extensions ? await (await extensions).input(text) : { action: "continue" as const };
+	if (result.action === "handled") return undefined;
+	return result.action === "transform" ? result.text : text;
+}
+
+function noteInstructions(vault: string, notePath: string): string {
+	return [
+		`You are working inside the user's Obsidian vault at ${vault}. File paths are relative to it.`,
+		`This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`,
+	].join("\n");
+}
+
+function quickInstructions(vault: string, notePath: string | undefined): string {
+	return [
+		`You are working inside the user's Obsidian vault at ${vault}. File paths are relative to it.`,
+		notePath ? `The user has the note "${notePath}" open.` : "",
+		"Do what the user asks directly in the vault, then answer in one or two sentences saying what you did.",
+	]
+		.filter(Boolean)
+		.join("\n");
+}

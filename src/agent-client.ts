@@ -1,0 +1,120 @@
+import { existsSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import type { ChatState } from "./protocol";
+import { HostProcess, type HostRecord } from "./host-process";
+
+const EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
+
+export interface AgentClientOptions {
+	nodePath: string;
+	agentDir: string;
+	dataDir: string;
+	vault: string;
+	log: (message: string) => void;
+}
+
+export interface ReadyInfo {
+	model: string | null;
+	extensions: string[];
+	failures: { source: string; message: string }[];
+}
+
+export class AgentClient {
+	private host: HostProcess | undefined;
+	private ready: Promise<ReadyInfo> | undefined;
+	private readonly stateListeners = new Map<number, Set<(state: ChatState) => void>>();
+
+	constructor(private readonly options: AgentClientOptions) {}
+
+	get installed(): boolean {
+		return existsSync(join(this.options.agentDir, "node_modules"));
+	}
+
+	install(): Promise<void> {
+		return new Promise((resolve, reject) => {
+			const child = spawn("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], {
+				cwd: this.options.agentDir,
+				env: this.env(),
+				shell: process.platform === "win32",
+			});
+			let output = "";
+			child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+			child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+			child.on("error", reject);
+			child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`npm install failed (${code}): ${output.slice(-1500)}`))));
+		});
+	}
+
+	start(): Promise<ReadyInfo> {
+		if (this.ready && this.host?.running) return this.ready;
+		const host = new HostProcess({
+			command: this.options.nodePath,
+			args: [join(this.options.agentDir, "host.js"), this.options.vault, this.options.dataDir],
+			cwd: this.options.vault,
+			env: this.env(),
+		});
+		this.host = host;
+		this.ready = new Promise<ReadyInfo>((resolve, reject) => {
+			host.onRecord((record) => {
+				if (record.type === "ready") resolve(record as unknown as ReadyInfo);
+				else if (record.type === "state") this.emit(record);
+			});
+			void host.closed().then((error) => {
+				this.options.log(error.message);
+				reject(error);
+			});
+		});
+		return this.ready;
+	}
+
+	async stop(): Promise<void> {
+		await this.host?.close();
+		this.host = undefined;
+		this.ready = undefined;
+	}
+
+	async conversation(conversationId: number | undefined, notePath: string): Promise<number> {
+		const data = await this.request<{ conversationId: number }>({ type: "conversation", conversationId, notePath });
+		return data.conversationId;
+	}
+
+	async watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>> {
+		let listeners = this.stateListeners.get(conversationId);
+		if (!listeners) this.stateListeners.set(conversationId, (listeners = new Set()));
+		listeners.add(listener);
+		await this.request({ type: "watch", conversationId });
+		return async () => {
+			listeners.delete(listener);
+			if (listeners.size > 0) return;
+			this.stateListeners.delete(conversationId);
+			if (this.host?.running) await this.request({ type: "unwatch", conversationId });
+		};
+	}
+
+	prompt(conversationId: number, text: string): Promise<unknown> {
+		return this.request({ type: "prompt", conversationId, text });
+	}
+
+	abort(conversationId: number): Promise<unknown> {
+		return this.request({ type: "abort", conversationId });
+	}
+
+	async quick(text: string, notePath: string | undefined): Promise<string> {
+		return (await this.request<{ answer: string }>({ type: "quick", text, notePath })).answer;
+	}
+
+	private async request<T>(command: HostRecord): Promise<T> {
+		await this.start();
+		return this.host!.request<T>(command);
+	}
+
+	private emit(record: HostRecord): void {
+		for (const listener of this.stateListeners.get(record.conversationId as number) ?? []) listener(record.state as ChatState);
+	}
+
+	private env(): NodeJS.ProcessEnv {
+		const path = [dirname(this.options.nodePath), ...EXTRA_PATH, process.env.PATH ?? ""].join(delimiter);
+		return { ...process.env, PATH: path };
+	}
+}
