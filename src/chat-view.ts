@@ -18,6 +18,7 @@ export class ChatView extends ItemView {
 	private menuEl!: HTMLElement;
 	private ready: ReadyInfo | undefined;
 	private models: string[] = [];
+	private loadingModels = false;
 	private suggestions: SlashItem[] = [];
 	private selected = 0;
 
@@ -98,17 +99,28 @@ export class ChatView extends ItemView {
 
 		this.render();
 		this.showNote(this.app.workspace.getActiveFile());
-		void this.plugin.agent
-			.start()
+		void this.plugin
+			.ensureAgent()
+			.then(() => this.plugin.agent.start())
 			.then((ready) => {
 				this.ready = ready;
 				this.render();
+				this.loadModels();
 			})
 			.catch((error: Error) => this.statusEl.setText(`Agent not running: ${error.message.slice(0, 120)}`));
+	}
+
+	private loadModels(): void {
+		if (this.loadingModels) return;
+		this.loadingModels = true;
 		void this.plugin.agent
 			.models()
-			.then((models) => (this.models = models))
-			.catch(() => undefined);
+			.then((models) => {
+				this.models = models;
+				if (this.inputEl.value.startsWith("/")) this.updateMenu();
+			})
+			.catch((error: Error) => new Notice(`pi: couldn't list models: ${error.message}`))
+			.finally(() => (this.loadingModels = false));
 	}
 
 	async onClose(): Promise<void> {
@@ -142,6 +154,7 @@ export class ChatView extends ItemView {
 	}
 
 	private updateMenu(): void {
+		if (this.models.length === 0 && this.ready && this.inputEl.value.startsWith("/model")) this.loadModels();
 		const resources = this.ready?.resources;
 		this.suggestions =
 			slashSuggestions(this.inputEl.value, {

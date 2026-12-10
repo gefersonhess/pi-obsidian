@@ -97,6 +97,7 @@ export class AgentRuntime {
 
 	/** The models the user is logged in to, as `provider/model`. */
 	async models(): Promise<string[]> {
+		await this.options.models.refresh({ allowNetwork: true, signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
 		return (await this.options.models.getAvailable()).map((model) => `${model.provider}/${model.id}`);
 	}
 
