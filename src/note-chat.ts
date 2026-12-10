@@ -1,4 +1,4 @@
-import type { ChatState } from "./protocol";
+import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
@@ -6,6 +6,8 @@ export interface AgentPort {
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
 	prompt(conversationId: number, text: string): Promise<unknown>;
 	abort(conversationId: number): Promise<unknown>;
+	settings(conversationId: number): Promise<ConversationSettings>;
+	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
 }
 
 const EMPTY: ChatState = { blocks: [], busy: false };
@@ -15,6 +17,10 @@ export class NoteChat {
 	notePath: string | undefined;
 	conversationId: number | undefined;
 	state: ChatState = EMPTY;
+	/** The selected conversation's model settings; undefined until it exists. */
+	settings: ConversationSettings | undefined;
+	/** Choices made before the conversation exists, applied when it is created. */
+	pending: SettingsChange = {};
 	private unwatch: (() => Promise<void>) | undefined;
 	private generation = 0;
 
@@ -22,6 +28,7 @@ export class NoteChat {
 		private readonly agent: AgentPort,
 		private readonly sessions: SessionIndex,
 		private readonly changed: () => void,
+		private readonly defaults: () => SettingsChange = () => ({}),
 	) {}
 
 	get current(): SessionRecord | undefined {
@@ -44,6 +51,8 @@ export class NoteChat {
 		if (record) this.notePath = record.notePath;
 		this.conversationId = record?.conversationId;
 		this.state = EMPTY;
+		this.settings = undefined;
+		this.pending = {};
 		this.changed();
 		if (record) await this.attach(record.conversationId, generation);
 	}
@@ -56,13 +65,29 @@ export class NoteChat {
 		const notePath = this.notePath;
 		if (!text.trim() || notePath === undefined) return;
 		if (this.conversationId === undefined || !this.unwatch) {
+			const created = this.conversationId === undefined;
 			const id = await this.agent.conversation(this.conversationId, notePath);
 			if (!this.sessions.get(id)) this.sessions.add(id, notePath);
+			const choices = { ...this.defaults(), ...this.pending };
+			if (created && Object.keys(choices).length > 0) await this.agent.configure(id, choices);
+			this.pending = {};
 			await this.attach(id, this.generation);
 		}
 		this.sessions.recordPrompt(this.conversationId!, text);
 		this.changed();
 		await this.agent.prompt(this.conversationId!, text);
+	}
+
+	/** Changes the model or thinking level of the selected conversation, or of the next one created. */
+	async choose(change: SettingsChange): Promise<void> {
+		if (this.conversationId === undefined) {
+			this.pending = { ...this.pending, ...change };
+		} else {
+			const id = this.conversationId;
+			const settings = await this.agent.configure(id, change);
+			if (this.conversationId === id) this.settings = settings;
+		}
+		this.changed();
 	}
 
 	async stop(): Promise<void> {
@@ -92,6 +117,9 @@ export class NoteChat {
 			return;
 		}
 		this.unwatch = unwatch;
+		const settings = await this.agent.settings(id);
+		if (generation !== this.generation || this.conversationId !== id) return;
+		this.settings = settings;
 		this.changed();
 	}
 

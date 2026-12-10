@@ -25,7 +25,13 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable):
 		},
 		prompt: ({ conversationId, text }) => runtime.prompt(Number(conversationId), String(text)).then(() => null),
 		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
-		quick: async ({ text, notePath }) => ({ answer: await runtime.quick(String(text), notePath as string | undefined) }),
+		models: async () => ({ models: await runtime.models() }),
+		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
+		configure: ({ conversationId, model, thinkingLevel }) =>
+			runtime.configure(Number(conversationId), { model: model as string | undefined, thinkingLevel: thinkingLevel as string | undefined }),
+		quick: async ({ text, notePath, model }) => ({
+			answer: await runtime.quick(String(text), notePath as string | undefined, model as string | undefined),
+		}),
 	};
 
 	const handle = async (request: Request) => {

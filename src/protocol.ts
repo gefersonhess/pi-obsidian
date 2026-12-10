@@ -8,3 +8,14 @@ export interface ChatState {
 	blocks: Block[];
 	busy: boolean;
 }
+
+export interface ConversationSettings {
+	model: string | null;
+	thinkingLevel: string;
+	thinkingLevels: string[];
+}
+
+export interface SettingsChange {
+	model?: string;
+	thinkingLevel?: string;
+}

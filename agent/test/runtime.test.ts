@@ -100,6 +100,29 @@ describe("AgentRuntime", () => {
 		expect(history?.blocks.map((b) => b.text)).toEqual(["remember this", "first answer"]);
 	});
 
+	it("lists available models and switches a conversation's model and thinking level, across restarts", async () => {
+		faux = fauxProvider({ models: [{ id: "small" }, { id: "big", reasoning: true }] });
+		faux.setResponses([(_context, _options, _state, model) => fauxAssistantMessage(`answered by ${model.id}`)]);
+		const db = join(vault, "settings.sqlite");
+		const first = await open({ db });
+		const provider = faux.getModel().provider;
+		expect(await first.models()).toEqual([`${provider}/small`, `${provider}/big`]);
+
+		const id = await first.conversation(undefined, "Note.md");
+		expect(await first.settings(id)).toEqual({ model: `${provider}/small`, thinkingLevel: "off", thinkingLevels: ["off"] });
+		const changed = await first.configure(id, { model: `${provider}/big`, thinkingLevel: "high" });
+		expect(changed).toMatchObject({ model: `${provider}/big`, thinkingLevel: "high" });
+		expect(changed.thinkingLevels).toContain("high");
+
+		const state = await settledState(first, id, () => first.prompt(id, "who are you"));
+		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "answered by big" });
+		await first.close();
+		opened.splice(opened.indexOf(first), 1);
+
+		const second = await open({ db });
+		expect(await second.settings(id)).toMatchObject({ model: `${provider}/big`, thinkingLevel: "high" });
+	});
+
 	it("starts a new conversation for an unknown id", async () => {
 		const runtime = await open();
 		const id = await runtime.conversation(999_999, "Note.md");

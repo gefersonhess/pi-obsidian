@@ -1,4 +1,6 @@
 import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import type { ReadyInfo } from "./agent-client";
+import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
 import type { SessionRecord } from "./session-index";
@@ -13,13 +15,20 @@ export class ChatView extends ItemView {
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
+	private menuEl!: HTMLElement;
+	private ready: ReadyInfo | undefined;
+	private models: string[] = [];
+	private suggestions: SlashItem[] = [];
+	private selected = 0;
 
 	constructor(
 		leaf: WorkspaceLeaf,
 		private readonly plugin: PiAgentPlugin,
 	) {
 		super(leaf);
-		this.chat = new NoteChat(plugin.agent, plugin.sessions, () => this.render());
+		this.chat = new NoteChat(plugin.agent, plugin.sessions, () => this.render(), () =>
+			plugin.settings.defaultModel ? { model: plugin.settings.defaultModel } : {},
+		);
 	}
 
 	getViewType(): string {
@@ -52,9 +61,32 @@ export class ChatView extends ItemView {
 		this.messagesEl = root.createDiv("pi-agent-messages");
 
 		const composer = root.createDiv("pi-agent-composer");
-		this.inputEl = composer.createEl("textarea", { attr: { rows: "3", placeholder: "Ask pi about this note…", "aria-label": "Message pi" } });
+		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
+		this.inputEl = composer.createEl("textarea", { attr: { rows: "3", placeholder: "Ask pi about this note… Type / for commands", "aria-label": "Message pi" } });
+		this.inputEl.oninput = () => this.updateMenu();
+		this.inputEl.onblur = () => window.setTimeout(() => this.closeMenu(), 150);
 		this.inputEl.onkeydown = (event) => {
-			if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+			if (event.isComposing) return;
+			if (this.suggestions.length > 0) {
+				if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+					event.preventDefault();
+					const step = event.key === "ArrowDown" ? 1 : -1;
+					this.selected = (this.selected + step + this.suggestions.length) % this.suggestions.length;
+					this.renderMenu();
+					return;
+				}
+				if (event.key === "Enter" || event.key === "Tab") {
+					event.preventDefault();
+					void this.applySuggestion(this.suggestions[this.selected]!);
+					return;
+				}
+				if (event.key === "Escape") {
+					event.preventDefault();
+					this.closeMenu();
+					return;
+				}
+			}
+			if (event.key === "Enter" && !event.shiftKey) {
 				event.preventDefault();
 				void this.send();
 			}
@@ -68,8 +100,15 @@ export class ChatView extends ItemView {
 		this.showNote(this.app.workspace.getActiveFile());
 		void this.plugin.agent
 			.start()
-			.then((ready) => this.statusEl.setText(`${ready.model ?? "no default model"} · ${ready.extensions.length} pi plugins · ${ready.resources.skills.length} skills`))
+			.then((ready) => {
+				this.ready = ready;
+				this.render();
+			})
 			.catch((error: Error) => this.statusEl.setText(`Agent not running: ${error.message.slice(0, 120)}`));
+		void this.plugin.agent
+			.models()
+			.then((models) => (this.models = models))
+			.catch(() => undefined);
 	}
 
 	async onClose(): Promise<void> {
@@ -88,6 +127,11 @@ export class ChatView extends ItemView {
 	private async send(): Promise<void> {
 		const text = this.inputEl.value.trim();
 		if (!text) return;
+		const command = /^\/(model|thinking|new)\b/.exec(text)?.[1];
+		if (command) {
+			new Notice(command === "new" ? "pi: pick /new from the menu." : `pi: no ${command === "model" ? "model" : "thinking level"} matches "${text.slice(command.length + 2)}".`);
+			return;
+		}
 		this.inputEl.value = "";
 		try {
 			await this.chat.send(text);
@@ -95,6 +139,68 @@ export class ChatView extends ItemView {
 			this.inputEl.value = text;
 			new Notice(`pi: ${(error as Error).message}`);
 		}
+	}
+
+	private updateMenu(): void {
+		const resources = this.ready?.resources;
+		this.suggestions =
+			slashSuggestions(this.inputEl.value, {
+				models: this.models,
+				thinkingLevels: this.chat.settings?.thinkingLevels ?? THINKING_LEVELS,
+				skills: resources?.skills ?? [],
+				prompts: resources?.prompts ?? [],
+			}) ?? [];
+		this.selected = 0;
+		this.renderMenu();
+	}
+
+	private closeMenu(): void {
+		this.suggestions = [];
+		this.renderMenu();
+	}
+
+	private renderMenu(): void {
+		this.menuEl.empty();
+		this.menuEl.toggleClass("is-open", this.suggestions.length > 0);
+		this.suggestions.slice(0, 50).forEach((item, index) => {
+			const row = this.menuEl.createDiv({ cls: "pi-agent-slash-item", attr: { role: "option", "aria-selected": String(index === this.selected) } });
+			row.toggleClass("is-selected", index === this.selected);
+			row.createSpan({ cls: "pi-agent-slash-label", text: item.label });
+			row.createSpan({ cls: "pi-agent-slash-detail", text: item.detail });
+			row.onmousedown = (event) => {
+				event.preventDefault();
+				void this.applySuggestion(item);
+			};
+			if (index === this.selected) row.scrollIntoView({ block: "nearest" });
+		});
+	}
+
+	private async applySuggestion(item: SlashItem): Promise<void> {
+		const { action } = item;
+		if (action.kind === "complete") {
+			this.inputEl.value = action.text;
+			this.updateMenu();
+			this.inputEl.focus();
+			return;
+		}
+		this.inputEl.value = "";
+		this.closeMenu();
+		try {
+			if (action.kind === "model") await this.chat.choose({ model: action.model });
+			else if (action.kind === "thinking") await this.chat.choose({ thinkingLevel: action.level });
+			else await this.chat.startNew();
+		} catch (error) {
+			new Notice(`pi: ${(error as Error).message}`);
+		}
+		this.inputEl.focus();
+	}
+
+	private model(): string {
+		return this.chat.settings?.model ?? this.chat.pending.model ?? this.plugin.settings.defaultModel ?? this.ready?.model ?? "pi's default model";
+	}
+
+	private thinking(): string {
+		return this.chat.settings?.thinkingLevel ?? this.chat.pending.thinkingLevel ?? "default";
 	}
 
 	private openPicker(event: MouseEvent): void {
@@ -121,9 +227,10 @@ export class ChatView extends ItemView {
 		this.noteNameEl.setText(notePath ? `· ${notePath.replace(/\.md$/, "").split("/").pop()}` : "");
 		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} in this note ▾`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
+		if (this.ready) this.statusEl.setText(`${this.model()} · thinking ${this.thinking()} · ${this.ready.extensions.length} pi plugins`);
 		this.messagesEl.empty();
 		if (state.blocks.length === 0) {
-			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: "Start a conversation about this note. /skill:name and your prompt templates work here." });
+			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: "Start a conversation about this note. Type / to pick the model, thinking level, a skill or a prompt template." });
 		}
 		for (const block of state.blocks) {
 			if (block.kind === "user") this.messagesEl.createDiv({ cls: "pi-agent-user", text: block.text });
@@ -135,6 +242,8 @@ export class ChatView extends ItemView {
 		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
 	}
 }
+
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];
 
 const toolMark = { running: "…", done: "✓", error: "✗" } as const;
 

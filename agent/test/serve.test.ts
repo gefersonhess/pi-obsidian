@@ -86,3 +86,12 @@ it("streams conversation state and answers requests over JSONL", async () => {
 it("reports unknown requests as failures", async () => {
 	expect(await request("x", { type: "nope" })).toMatchObject({ success: false, error: "Unknown request nope" });
 });
+
+it("lists models and changes a conversation's model settings", async () => {
+	const created = await request("1", { type: "conversation", notePath: "A.md" });
+	const conversationId = (created.data as { conversationId: number }).conversationId;
+	const { data } = await request("2", { type: "models" });
+	const [model] = (data as { models: string[] }).models;
+	expect(await request("3", { type: "settings", conversationId })).toMatchObject({ success: true, data: { model, thinkingLevel: "off" } });
+	expect(await request("4", { type: "configure", conversationId, model: "nobody" })).toMatchObject({ success: false, error: "Expected provider/model, got nobody" });
+});

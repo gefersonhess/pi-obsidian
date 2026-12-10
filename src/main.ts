@@ -11,11 +11,14 @@ import {
 	type App,
 } from "obsidian";
 import { AgentClient } from "./agent-client";
+import { ChoiceModal } from "./choice-modal";
 import { CHAT_VIEW, ChatView } from "./chat-view";
 import { SessionIndex, type SessionRecord } from "./session-index";
 
 interface Settings {
 	nodePath: string;
+	/** `provider/model` for new conversations and quick prompts; unset follows pi's default. */
+	defaultModel?: string;
 }
 
 interface PluginData {
@@ -80,7 +83,7 @@ export default class PiAgentPlugin extends Plugin {
 		await this.ensureAgent();
 		const working = new Notice("pi is working on it…", 0);
 		try {
-			new Notice(`pi: ${await this.agent.quick(text, this.app.workspace.getActiveFile()?.path)}`, 15000);
+			new Notice(`pi: ${await this.agent.quick(text, this.app.workspace.getActiveFile()?.path, this.settings.defaultModel)}`, 15000);
 		} catch (error) {
 			new Notice(`pi failed: ${(error as Error).message}`, 15000);
 		} finally {
@@ -100,7 +103,7 @@ export default class PiAgentPlugin extends Plugin {
 		await this.saveData({ settings: this.settings, sessions: this.sessions.all() } satisfies PluginData);
 	}
 
-	private async ensureAgent(): Promise<void> {
+	async ensureAgent(): Promise<void> {
 		try {
 			if (!this.agent.prepare()) return;
 			await this.agent.stop();
@@ -202,8 +205,25 @@ class PiAgentSettingTab extends PluginSettingTab {
 				}),
 			);
 		new Setting(this.containerEl)
+			.setName("Default model")
+			.setDesc(`New conversations and quick prompts use ${this.plugin.settings.defaultModel ?? "pi's default model"}. Each conversation can switch from the chat header.`)
+			.addButton((button) =>
+				button.setButtonText("Choose").onClick(async () => {
+					await this.plugin.ensureAgent();
+					const models = await this.plugin.agent.models();
+					new ChoiceModal(this.app, models, "Search your pi models…", (model) => void this.setDefaultModel(model)).open();
+				}),
+			)
+			.addButton((button) => button.setButtonText("Use pi's default").onClick(() => void this.setDefaultModel(undefined)));
+		new Setting(this.containerEl)
 			.setName("Restart the agent")
 			.setDesc("Picks up changes to your pi config, logins and plugins.")
 			.addButton((button) => button.setButtonText("Restart").onClick(() => void this.plugin.restartAgent()));
+	}
+
+	private async setDefaultModel(model: string | undefined): Promise<void> {
+		this.plugin.settings.defaultModel = model;
+		await this.plugin.persist();
+		this.display();
 	}
 }
