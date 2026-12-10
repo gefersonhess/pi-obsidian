@@ -89,6 +89,10 @@ main().catch((error: unknown) => {
 
 // pi exports only its package root; findInitialModel is how pi itself picks a model when settings name none.
 async function initialModel(settings: SettingsManager, models: ModelRuntime): Promise<{ provider: string; modelId: string } | undefined> {
+	const provider = settings.getDefaultProvider();
+	const modelId = settings.getDefaultModel();
+	// An extension, such as a model gateway, may register the saved default only after this runs.
+	if (provider && modelId) return { provider, modelId };
 	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
 	const resolver = (await import(pathToFileURL(join(dirname(entry), "core", "model-resolver.js")).href)) as {
 		findInitialModel(options: Record<string, unknown>): Promise<{ model?: { provider: string; id: string } }>;
@@ -96,8 +100,6 @@ async function initialModel(settings: SettingsManager, models: ModelRuntime): Pr
 	const { model } = await resolver.findInitialModel({
 		scopedModels: [],
 		isContinuing: false,
-		defaultProvider: settings.getDefaultProvider(),
-		defaultModelId: settings.getDefaultModel(),
 		modelRuntime: models,
 	});
 	return model && { provider: model.provider, modelId: model.id };
