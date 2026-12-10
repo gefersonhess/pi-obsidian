@@ -2,7 +2,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type LoadExtensionsResult, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { prepareExtensions, startExtensionHost } from "@elflodge/pi-durable-extension-adapter";
@@ -38,6 +38,11 @@ async function main(): Promise<void> {
 		npmCommand: settings.getNpmCommand(),
 	});
 	for (const failure of prepared.failures) log(`extension ${failure.source} failed: ${failure.message}`);
+	await registerProviders(
+		prepared.extensions.map((extension) => extension.path),
+		vault,
+		models,
+	);
 	const extensionHost = startExtensionHost({ prepared, onError: (error, id) => log(`extension error in ${id}: ${String(error)}`) });
 
 	const runtime = await AgentRuntime.open({
@@ -87,16 +92,47 @@ main().catch((error: unknown) => {
 	process.exit(1);
 });
 
-// pi exports only its package root; findInitialModel is how pi itself picks a model when settings name none.
+// pi exports only its package root.
+async function importPi<T>(path: string): Promise<T> {
+	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+	return (await import(pathToFileURL(join(dirname(entry), path)).href)) as T;
+}
+
+/**
+ * Providers that pi plugins add, such as SAP AI Core, register here the way pi registers them, so they
+ * are listed and can fetch their models and log in. The extension bridge adds them only while a
+ * conversation runs, and not those that fetch their model list.
+ */
+async function registerProviders(paths: string[], cwd: string, models: ModelRuntime): Promise<void> {
+	const { loadExtensions } = await importPi<{ loadExtensions(paths: string[], cwd: string): Promise<LoadExtensionsResult> }>(
+		"core/extensions/loader.js",
+	);
+	const { runtime, errors } = await loadExtensions(paths, cwd);
+	for (const error of errors) log(`extension ${error.path} failed to load for its providers: ${error.error}`);
+	const register = (extensionPath: string, apply: () => void) => {
+		try {
+			apply();
+		} catch (error) {
+			log(`extension ${extensionPath} provider not registered: ${(error as Error).message}`);
+		}
+	};
+	for (const { name, config, extensionPath } of runtime.pendingProviderRegistrations)
+		register(extensionPath, () => models.registerProvider(name, config));
+	for (const { provider, extensionPath } of runtime.pendingNativeProviderRegistrations)
+		register(extensionPath, () => models.registerNativeProvider(provider));
+	for (const { definition, extensionPath } of runtime.pendingVirtualModelRegistrations)
+		register(extensionPath, () => models.registerVirtualModel(definition));
+}
+
+// findInitialModel is how pi itself picks a model when settings name none.
 async function initialModel(settings: SettingsManager, models: ModelRuntime): Promise<{ provider: string; modelId: string } | undefined> {
 	const provider = settings.getDefaultProvider();
 	const modelId = settings.getDefaultModel();
 	// An extension, such as a model gateway, may register the saved default only after this runs.
 	if (provider && modelId) return { provider, modelId };
-	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
-	const resolver = (await import(pathToFileURL(join(dirname(entry), "core", "model-resolver.js")).href)) as {
+	const resolver = await importPi<{
 		findInitialModel(options: Record<string, unknown>): Promise<{ model?: { provider: string; id: string } }>;
-	};
+	}>("core/model-resolver.js");
 	const { model } = await resolver.findInitialModel({
 		scopedModels: [],
 		isContinuing: false,

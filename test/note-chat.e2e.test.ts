@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { AgentClient } from "../src/agent-client";
@@ -22,6 +22,7 @@ beforeAll(async () => {
 	const config = JSON.parse(await readFile(modelsFile, "utf8"));
 	config.providers.fake.models.push({ id: "fake-2", reasoning: true });
 	await writeFile(modelsFile, JSON.stringify(config));
+	await writePluginProviders(config.providers.fake.baseUrl);
 	process.env.PI_CODING_AGENT_DIR = pi.agentDir;
 	process.env.PI_OFFLINE = "1";
 	process.env.NO_PROXY = "127.0.0.1";
@@ -34,6 +35,23 @@ afterAll(async () => {
 	pi.close();
 	await rm(pi.root, { recursive: true, force: true });
 });
+
+async function writePluginProviders(baseUrl: string): Promise<void> {
+	const model = (id: string, provider?: string) =>
+		JSON.stringify({ id, name: id, provider, api: "openai-completions", baseUrl, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 });
+	const dir = join(pi.agentDir, "extensions");
+	await mkdir(dir, { recursive: true });
+	await writeFile(
+		join(dir, "configured.ts"),
+		`export default (pi) => pi.registerProvider("configured", { baseUrl: "${baseUrl}", apiKey: "test", api: "openai-completions", models: [${model("plugged")}] });`,
+	);
+	await writeFile(
+		join(dir, "fetching.ts"),
+		`import { createProvider, envApiKeyAuth, openAICompletionsApi } from "@earendil-works/pi-ai";
+export default (pi) => pi.registerProvider(createProvider({ id: "fetching", name: "Fetching", auth: { apiKey: envApiKeyAuth("key", ["FETCHING_KEY"]) }, models: [], api: openAICompletionsApi(), fetchModels: async () => [${model("fetched", "fetching")}] }));`,
+	);
+	process.env.FETCHING_KEY = "test";
+}
 
 function client(): AgentClient {
 	const agent = new AgentClient({
@@ -144,4 +162,11 @@ it("starts new conversations and quick prompts on the default model from the plu
 	await settle(chat, "model fake-2");
 	expect(await agent.quick("which model quick", undefined, "fake/fake-2")).toBe("model fake-2");
 	await chat.dispose();
+}, 60_000);
+
+it("lists and runs the models of providers that pi plugins add, before any chat", async () => {
+	const agent = client();
+	expect(await agent.models()).toEqual(expect.arrayContaining(["configured/plugged", "fetching/fetched"]));
+	expect(await agent.quick("which model plugin", undefined, "configured/plugged")).toBe("model plugged");
+	expect(await agent.quick("which model fetched", undefined, "fetching/fetched")).toBe("model fetched");
 }, 60_000);
