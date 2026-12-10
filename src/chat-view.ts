@@ -137,6 +137,10 @@ export class ChatView extends ItemView {
 		return this.chat.open(record);
 	}
 
+	focusInput(): void {
+		this.inputEl?.focus();
+	}
+
 	private async send(): Promise<void> {
 		const text = this.inputEl.value.trim();
 		if (!text) return;

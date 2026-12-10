@@ -69,6 +69,7 @@ export default class PiAgentPlugin extends Plugin {
 			await leaf.setViewState({ type: CHAT_VIEW, active: true });
 		}
 		await this.app.workspace.revealLeaf(leaf);
+		if (leaf.view instanceof ChatView) leaf.view.focusInput();
 	}
 
 	async toggleChat(): Promise<void> {
