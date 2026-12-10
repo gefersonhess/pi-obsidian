@@ -58,7 +58,7 @@ export default class PiAgentPlugin extends Plugin {
 	}
 
 	async openChat(): Promise<void> {
-		if (!this.agent.installed) await this.installAgent();
+		await this.ensureAgent();
 		let leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
 		if (!leaf) {
 			leaf = this.app.workspace.getRightLeaf(false)!;
@@ -77,7 +77,7 @@ export default class PiAgentPlugin extends Plugin {
 	}
 
 	async quick(text: string): Promise<void> {
-		if (!this.agent.installed) await this.installAgent();
+		await this.ensureAgent();
 		const working = new Notice("pi is working on it…", 0);
 		try {
 			new Notice(`pi: ${await this.agent.quick(text, this.app.workspace.getActiveFile()?.path)}`, 15000);
@@ -100,8 +100,10 @@ export default class PiAgentPlugin extends Plugin {
 		await this.saveData({ settings: this.settings, sessions: this.sessions.all() } satisfies PluginData);
 	}
 
-	private async installAgent(): Promise<void> {
-		const notice = new Notice("Installing the pi agent helper (first run)…", 0);
+	private async ensureAgent(): Promise<void> {
+		if (!this.agent.prepare()) return;
+		await this.agent.stop();
+		const notice = new Notice("Installing the pi agent helper…", 0);
 		try {
 			await this.agent.install();
 		} finally {

@@ -1,8 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import type { ChatState } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
+
+declare const AGENT_FILES: Record<string, string>;
 
 const EXTRA_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 
@@ -28,8 +30,17 @@ export class AgentClient {
 
 	constructor(private readonly options: AgentClientOptions) {}
 
-	get installed(): boolean {
-		return existsSync(join(this.options.agentDir, "node_modules"));
+	/** Writes the helper bundled into this build; true when its dependencies need installing. */
+	prepare(files: Record<string, string> = AGENT_FILES): boolean {
+		const dir = this.options.agentDir;
+		mkdirSync(dir, { recursive: true });
+		const manifest = join(dir, "package.json");
+		const dependenciesChanged = !existsSync(manifest) || readFileSync(manifest, "utf8") !== files["package.json"];
+		for (const [name, content] of Object.entries(files)) {
+			const path = join(dir, name);
+			if (!existsSync(path) || readFileSync(path, "utf8") !== content) writeFileSync(path, content);
+		}
+		return dependenciesChanged || !existsSync(join(dir, "node_modules"));
 	}
 
 	install(): Promise<void> {
