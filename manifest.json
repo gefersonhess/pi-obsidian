@@ -1,7 +1,7 @@
 {
   "id": "pi-agent",
   "name": "Pi Agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "1.5.0",
   "description": "Chat with your pi coding agent about the open note, and send quick prompts that act on your vault.",
   "author": "Geferson Hess",
