@@ -1,5 +1,6 @@
 import { mkdir, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -19,10 +20,8 @@ async function main(): Promise<void> {
 	const agentDir = getAgentDir();
 	const settings = SettingsManager.create(vault, agentDir);
 	const models = await ModelRuntime.create();
-	const provider = settings.getDefaultProvider();
-	const modelId = settings.getDefaultModel();
-	const model = provider && modelId ? { provider, modelId } : undefined;
-	log(`pi config ${agentDir}, model ${model ? `${provider}/${modelId}` : "none set"}`);
+	const model = await initialModel(settings, models);
+	log(`pi config ${agentDir}, model ${model ? `${model.provider}/${model.modelId}` : "none available"}`);
 
 	const resources = await loadPiResources(vault, agentDir, settings);
 	log(`pi resources: ${JSON.stringify(resources.summary)}`);
@@ -87,3 +86,19 @@ main().catch((error: unknown) => {
 	log(`fatal: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 	process.exit(1);
 });
+
+// pi exports only its package root; findInitialModel is how pi itself picks a model when settings name none.
+async function initialModel(settings: SettingsManager, models: ModelRuntime): Promise<{ provider: string; modelId: string } | undefined> {
+	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+	const resolver = (await import(pathToFileURL(join(dirname(entry), "core", "model-resolver.js")).href)) as {
+		findInitialModel(options: Record<string, unknown>): Promise<{ model?: { provider: string; id: string } }>;
+	};
+	const { model } = await resolver.findInitialModel({
+		scopedModels: [],
+		isContinuing: false,
+		defaultProvider: settings.getDefaultProvider(),
+		defaultModelId: settings.getDefaultModel(),
+		modelRuntime: models,
+	});
+	return model && { provider: model.provider, modelId: model.id };
+}
