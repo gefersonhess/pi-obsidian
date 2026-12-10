@@ -4,9 +4,6 @@
   "private": true,
   "type": "module",
   "main": "host.js",
-  "scripts": {
-    "postinstall": "node patch-adapter.mjs"
-  },
   "dependencies": {
     "@earendil-works/chord": "1.8.0",
     "@earendil-works/pi-ai": "1.8.0",
