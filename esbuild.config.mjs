@@ -18,7 +18,7 @@ await build({
 // BRAT and the community store install only main.js, manifest.json and styles.css,
 // so the helper ships inside main.js and the plugin writes it out on first run.
 const agentFiles = Object.fromEntries(
-	await Promise.all(["host.js", "package.json", "package-lock.json"].map(async (name) => [name, await readFile(`agent/${name}`, "utf8")])),
+	await Promise.all(["host.js", "package.json", "package-lock.json", "patch-adapter.mjs"].map(async (name) => [name, await readFile(`agent/${name}`, "utf8")])),
 );
 
 await build({
