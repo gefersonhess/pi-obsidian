@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { ChatState } from "./protocol";
+import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
 
 declare const AGENT_FILES: Record<string, string>;
@@ -112,8 +112,20 @@ export class AgentClient {
 		return this.request({ type: "abort", conversationId });
 	}
 
-	async quick(text: string, notePath: string | undefined): Promise<string> {
-		return (await this.request<{ answer: string }>({ type: "quick", text, notePath })).answer;
+	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
+		return (await this.request<{ answer: string }>({ type: "quick", text, notePath, model })).answer;
+	}
+
+	async models(): Promise<string[]> {
+		return (await this.request<{ models: string[] }>({ type: "models" })).models;
+	}
+
+	settings(conversationId: number): Promise<ConversationSettings> {
+		return this.request({ type: "settings", conversationId });
+	}
+
+	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings> {
+		return this.request({ type: "configure", conversationId, ...change });
 	}
 
 	private async request<T>(command: HostRecord): Promise<T> {

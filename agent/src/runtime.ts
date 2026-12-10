@@ -1,5 +1,4 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
 import {
 	createRegistry,
 	Harness,
@@ -11,9 +10,10 @@ import {
 	type Registry,
 	type Storage,
 } from "@earendil-works/pi-durable";
+import { getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import type { ChatState } from "../../src/protocol";
+import type { ChatState, ConversationSettings, SettingsChange } from "../../src/protocol";
 import { chatState, lastAnswer } from "./blocks";
 
 const context = BACKGROUND_CONTEXT;
@@ -95,16 +95,43 @@ export class AgentRuntime {
 		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
 	}
 
+	/** The models the user is logged in to, as `provider/model`. */
+	async models(): Promise<string[]> {
+		return (await this.options.models.getAvailable()).map((model) => `${model.provider}/${model.id}`);
+	}
+
+	/** The model and thinking level `id` runs with: its own choice, else the default. */
+	async settings(id: number): Promise<ConversationSettings> {
+		const agent = await (await this.get(id)).agent(context);
+		const model = agent.model && this.options.models.getModel(agent.model.provider, agent.model.modelId);
+		return {
+			model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : null,
+			thinkingLevel: agent.thinkingLevel,
+			thinkingLevels: model ? getSupportedThinkingLevels(model) : [agent.thinkingLevel],
+		};
+	}
+
+	async configure(id: number, change: SettingsChange): Promise<ConversationSettings> {
+		await (await this.get(id)).configure(
+			{
+				...(change.model !== undefined && { model: modelRef(change.model) }),
+				...(change.thinkingLevel !== undefined && { thinkingLevel: change.thinkingLevel as ModelThinkingLevel }),
+			},
+			context,
+		);
+		return this.settings(id);
+	}
+
 	async abort(id: number): Promise<void> {
 		await (await this.get(id)).abort(context);
 	}
 
 	/** Runs `text` in a conversation that is thrown away afterwards, and returns its answer. */
-	async quick(text: string, notePath: string | undefined): Promise<string> {
+	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
 		const scratch = await openWorkspace(this.options, new MemoryStorage());
 		try {
 			const conversation = await scratch.harness.createConversation(
-				{ ownership: { kind: "ownerless" }, agent: this.agent(quickInstructions(this.options.vault, notePath)) },
+				{ ownership: { kind: "ownerless" }, agent: this.agent(quickInstructions(this.options.vault, notePath), model) },
 				context,
 			);
 			const extensions = this.options.attach
@@ -139,8 +166,9 @@ export class AgentRuntime {
 		return this.options.expand ? this.options.expand(content) : content;
 	}
 
-	private agent(instructions: string) {
-		return { instructions, cwd: this.options.vault, ...(this.options.model ? { model: this.options.model } : {}) };
+	private agent(instructions: string, model?: string) {
+		const ref = model ? modelRef(model) : this.options.model;
+		return { instructions, cwd: this.options.vault, ...(ref ? { model: ref } : {}) };
 	}
 
 	private async get(id: number): Promise<Conversation> {
@@ -194,4 +222,10 @@ function quickInstructions(vault: string, notePath: string | undefined): string 
 	]
 		.filter(Boolean)
 		.join("\n");
+}
+
+function modelRef(model: string): ModelRef {
+	const slash = model.indexOf("/");
+	if (slash <= 0) throw new Error(`Expected provider/model, got ${model}`);
+	return { provider: model.slice(0, slash), modelId: model.slice(slash + 1) };
 }

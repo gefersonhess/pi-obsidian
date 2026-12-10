@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { AgentClient } from "../src/agent-client";
@@ -15,8 +15,13 @@ beforeAll(async () => {
 	pi = await fakePi((body) => {
 		const asked = lastUserText(body);
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
+		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
 		return { text: `answer to: ${asked}` };
 	});
+	const modelsFile = join(pi.agentDir, "models.json");
+	const config = JSON.parse(await readFile(modelsFile, "utf8"));
+	config.providers.fake.models.push({ id: "fake-2", reasoning: true });
+	await writeFile(modelsFile, JSON.stringify(config));
 	process.env.PI_CODING_AGENT_DIR = pi.agentDir;
 	process.env.PI_OFFLINE = "1";
 	process.env.NO_PROXY = "127.0.0.1";
@@ -42,9 +47,9 @@ function client(): AgentClient {
 	return agent;
 }
 
-function chatWith(agent: AgentClient): NoteChat {
+function chatWith(agent: AgentClient, defaults?: () => { model?: string }): NoteChat {
 	const sessions = new SessionIndex(records, (saved) => (records = saved));
-	return new NoteChat(agent, sessions, () => undefined);
+	return new NoteChat(agent, sessions, () => undefined, defaults);
 }
 
 async function settle(chat: NoteChat, answer: string): Promise<ChatState> {
@@ -111,4 +116,32 @@ it("runs quick prompts as throwaway conversations that act on the vault", async 
 	expect(records).toHaveLength(before);
 	expect(JSON.stringify(pi.requests.at(-1))).toContain("Projects/A.md");
 	expect(await readFile(join(pi.vault, "todo.md"), "utf8")).toBe("- buy milk");
+}, 60_000);
+
+it("runs a conversation on the model picked for it, before and after it starts", async () => {
+	const agent = client();
+	expect(await agent.models()).toEqual(expect.arrayContaining(["fake/fake-1", "fake/fake-2"]));
+	const chat = chatWith(agent);
+	await chat.showNote("Models.md");
+	await chat.choose({ model: "fake/fake-2" });
+	expect(chat.pending).toEqual({ model: "fake/fake-2" });
+	await chat.send("which model first");
+	await settle(chat, "model fake-2");
+	expect(chat.settings).toMatchObject({ model: "fake/fake-2", thinkingLevel: "off" });
+
+	await chat.choose({ model: "fake/fake-1" });
+	expect(chat.settings?.model).toBe("fake/fake-1");
+	await chat.send("which model now");
+	await expect.poll(() => chat.state.blocks.filter((b) => b.text === "model fake-1").length, { timeout: 30_000 }).toBe(1);
+	await chat.dispose();
+}, 60_000);
+
+it("starts new conversations and quick prompts on the default model from the plugin settings", async () => {
+	const agent = client();
+	const chat = chatWith(agent, () => ({ model: "fake/fake-2" }));
+	await chat.showNote("Defaults.md");
+	await chat.send("which model default");
+	await settle(chat, "model fake-2");
+	expect(await agent.quick("which model quick", undefined, "fake/fake-2")).toBe("model fake-2");
+	await chat.dispose();
 }, 60_000);
