@@ -82,7 +82,7 @@ async function globalExtensions(agentDir: string): Promise<string[]> {
 		.filter((entry) => entry.isDirectory() || /\.(ts|js)$/.test(entry.name))
 		.map((entry) => join(dir, entry.name));
 }
-
+// lelelele
 main().catch((error: unknown) => {
 	log(`fatal: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 	process.exit(1);
