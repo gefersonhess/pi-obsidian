@@ -42,6 +42,7 @@ export default class PiAgentPlugin extends Plugin {
 		this.registerView(CHAT_VIEW, (leaf) => new ChatView(leaf, this));
 		this.addRibbonIcon("bot", "Open pi chat", () => void this.openChat());
 		this.addCommand({ id: "open-chat", name: "Open chat for the current note", callback: () => void this.openChat() });
+		this.addCommand({ id: "toggle-chat", name: "Toggle chat sidebar", callback: () => void this.toggleChat() });
 		this.addCommand({
 			id: "quick-prompt",
 			name: "Quick prompt (throwaway, acts on the vault)",
@@ -68,6 +69,13 @@ export default class PiAgentPlugin extends Plugin {
 			await leaf.setViewState({ type: CHAT_VIEW, active: true });
 		}
 		await this.app.workspace.revealLeaf(leaf);
+	}
+
+	async toggleChat(): Promise<void> {
+		const right = this.app.workspace.rightSplit;
+		const leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
+		if (leaf && leaf.getRoot() === right && !right.collapsed && leaf.view.containerEl.isShown()) right.collapse();
+		else await this.openChat();
 	}
 
 	browseConversations(): void {
