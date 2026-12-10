@@ -7,7 +7,7 @@ export const CHAT_VIEW = "pi-agent-chat";
 
 export class ChatView extends ItemView {
 	private chat: NoteChat;
-	private titleEl!: HTMLElement;
+	private noteNameEl!: HTMLElement;
 	private pickerEl!: HTMLButtonElement;
 	private messagesEl!: HTMLElement;
 	private inputEl!: HTMLTextAreaElement;
@@ -42,7 +42,7 @@ export class ChatView extends ItemView {
 		const header = root.createDiv("pi-agent-header");
 		const titleRow = header.createDiv("pi-agent-title-row");
 		titleRow.createSpan({ cls: "pi-agent-name", text: "pi" });
-		this.titleEl = titleRow.createSpan("pi-agent-note");
+		this.noteNameEl = titleRow.createSpan("pi-agent-note");
 		const newButton = titleRow.createEl("button", { cls: "pi-agent-icon-button", attr: { "aria-label": "New conversation" } });
 		setIcon(newButton, "plus");
 		newButton.onclick = () => void this.chat.startNew().then(() => this.inputEl.focus());
@@ -81,7 +81,7 @@ export class ChatView extends ItemView {
 		void this.chat.showNote(note.path).catch((error: Error) => new Notice(`pi: ${error.message}`));
 	}
 
-	open(record: SessionRecord): Promise<void> {
+	openConversation(record: SessionRecord): Promise<void> {
 		return this.chat.open(record);
 	}
 
@@ -118,7 +118,7 @@ export class ChatView extends ItemView {
 		if (!this.messagesEl) return;
 		const { notePath, state } = this.chat;
 		const count = this.chat.conversations().length;
-		this.titleEl.setText(notePath ? `· ${notePath.replace(/\.md$/, "").split("/").pop()}` : "");
+		this.noteNameEl.setText(notePath ? `· ${notePath.replace(/\.md$/, "").split("/").pop()}` : "");
 		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} in this note ▾`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		this.messagesEl.empty();

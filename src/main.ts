@@ -72,7 +72,7 @@ export default class PiAgentPlugin extends Plugin {
 			const note = this.app.vault.getAbstractFileByPath(record.notePath);
 			if (note instanceof TFile) await this.app.workspace.getLeaf(false).openFile(note);
 			await this.openChat();
-			await this.chatViews()[0]?.open(record);
+			await this.chatViews()[0]?.openConversation(record);
 		}).open();
 	}
 
