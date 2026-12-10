@@ -101,13 +101,18 @@ export default class PiAgentPlugin extends Plugin {
 	}
 
 	private async ensureAgent(): Promise<void> {
-		if (!this.agent.prepare()) return;
-		await this.agent.stop();
-		const notice = new Notice("Installing the pi agent helper…", 0);
 		try {
-			await this.agent.install();
-		} finally {
-			notice.hide();
+			if (!this.agent.prepare()) return;
+			await this.agent.stop();
+			const notice = new Notice("Installing the pi agent helper…", 0);
+			try {
+				await this.agent.install();
+			} finally {
+				notice.hide();
+			}
+		} catch (error) {
+			new Notice(`pi agent setup failed: ${(error as Error).message}\nIf node or npm can't be found, set the full Node.js path in the plugin settings.`, 0);
+			throw error;
 		}
 	}
 
