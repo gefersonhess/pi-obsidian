@@ -22,9 +22,9 @@ afterEach(async () => {
 	await rm(vault, { recursive: true, force: true });
 });
 
-async function open(options: { attach?: AttachExtensions; db?: string } = {}): Promise<AgentRuntime> {
+async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider } = {}): Promise<AgentRuntime> {
 	const models = createModels();
-	models.setProvider(faux.provider);
+	models.setProvider(options.provider ?? faux.provider);
 	const model = faux.getModel();
 	const runtime = await AgentRuntime.open({
 		vault,
@@ -98,6 +98,18 @@ describe("AgentRuntime", () => {
 		await stop();
 
 		expect(history?.blocks.map((b) => b.text)).toEqual(["remember this", "first answer"]);
+	});
+
+	it("lists models of providers that only know them after fetching their catalog", async () => {
+		let fetched = false;
+		const provider = Object.assign(Object.create(faux.provider), {
+			getModels: () => (fetched ? faux.provider.getModels() : []),
+			refreshModels: async () => {
+				fetched = true;
+			},
+		});
+		const runtime = await open({ provider });
+		expect(await runtime.models()).toEqual([`${faux.getModel().provider}/${faux.getModel().id}`]);
 	});
 
 	it("lists available models and switches a conversation's model and thinking level, across restarts", async () => {
