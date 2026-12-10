@@ -211,7 +211,9 @@ async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise
 function noteInstructions(vault: string, notePath: string): string {
 	return [
 		`You are working inside the user's Obsidian vault at ${vault}. File paths are relative to it.`,
-		`This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`,
+		notePath
+			? `This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`
+			: "This conversation is about the vault as a whole, not one note.",
 	].join("\n");
 }
 

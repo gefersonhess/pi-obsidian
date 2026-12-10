@@ -14,6 +14,7 @@ const EMPTY: ChatState = { blocks: [], busy: false };
 
 /** What the chat sidebar shows: the open note, which of its conversations is selected, and that conversation's state. */
 export class NoteChat {
+	/** The note the conversations belong to; "" is the whole vault. */
 	notePath: string | undefined;
 	conversationId: number | undefined;
 	state: ChatState = EMPTY;
@@ -36,7 +37,7 @@ export class NoteChat {
 	}
 
 	conversations(): SessionRecord[] {
-		return this.notePath === undefined ? [] : this.sessions.forNote(this.notePath);
+		return this.sessions.forNote(this.notePath ?? "");
 	}
 
 	async showNote(notePath: string): Promise<void> {
@@ -62,8 +63,8 @@ export class NoteChat {
 	}
 
 	async send(text: string): Promise<void> {
-		const notePath = this.notePath;
-		if (!text.trim() || notePath === undefined) return;
+		const notePath = this.notePath ?? "";
+		if (!text.trim()) return;
 		if (this.conversationId === undefined || !this.unwatch) {
 			const created = this.conversationId === undefined;
 			const id = await this.agent.conversation(this.conversationId, notePath);
@@ -100,7 +101,7 @@ export class NoteChat {
 	}
 
 	private async attach(conversationId: number, generation: number): Promise<void> {
-		const notePath = this.notePath!;
+		const notePath = this.notePath ?? "";
 		const id = await this.agent.conversation(conversationId, notePath);
 		if (id !== conversationId) {
 			this.sessions.remove(conversationId);

@@ -170,3 +170,19 @@ it("lists and runs the models of providers that pi plugins add, before any chat"
 	expect(await agent.quick("which model plugin", undefined, "configured/plugged")).toBe("model plugged");
 	expect(await agent.quick("which model fetched", undefined, "fetching/fetched")).toBe("model fetched");
 }, 60_000);
+
+it("chats about the whole vault when no note is open, and picks that conversation up again", async () => {
+	const agent = client();
+	const chat = chatWith(agent);
+	await chat.send("hello vault");
+	await settle(chat, "answer to: hello vault");
+	const system = JSON.stringify((pi.requests.at(-1)?.messages as unknown[])[0]);
+	expect(system).toContain(pi.vault);
+	expect(system).not.toContain("belongs to the note");
+	await chat.dispose();
+
+	const later = chatWith(agent);
+	await later.showNote("");
+	await expect.poll(() => texts(later.state), { timeout: 30_000 }).toContain("answer to: hello vault");
+	await later.dispose();
+}, 60_000);

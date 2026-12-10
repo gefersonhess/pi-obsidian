@@ -63,7 +63,7 @@ export class ChatView extends ItemView {
 
 		const composer = root.createDiv("pi-agent-composer");
 		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
-		this.inputEl = composer.createEl("textarea", { attr: { rows: "3", placeholder: "Ask pi about this note… Type / for commands", "aria-label": "Message pi" } });
+		this.inputEl = composer.createEl("textarea", { attr: { rows: "3", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
 		this.inputEl.oninput = () => this.updateMenu();
 		this.inputEl.onblur = () => window.setTimeout(() => this.closeMenu(), 150);
 		this.inputEl.onkeydown = (event) => {
@@ -98,7 +98,8 @@ export class ChatView extends ItemView {
 		this.sendEl.onclick = () => void (this.chat.state.busy ? this.chat.stop() : this.send());
 
 		this.render();
-		this.showNote(this.app.workspace.getActiveFile());
+		const note = this.app.workspace.getActiveFile();
+		void this.chat.showNote(note?.extension === "md" ? note.path : "").catch((error: Error) => new Notice(`pi: ${error.message}`));
 		void this.plugin
 			.ensureAgent()
 			.then(() => this.plugin.agent.start())
@@ -216,8 +217,11 @@ export class ChatView extends ItemView {
 		return this.chat.settings?.thinkingLevel ?? this.chat.pending.thinkingLevel ?? "default";
 	}
 
+	private where(): string {
+		return this.chat.notePath ? "in this note" : "about the vault";
+	}
+
 	private openPicker(event: MouseEvent): void {
-		if (this.chat.notePath === undefined) return;
 		const menu = new Menu();
 		for (const record of this.chat.conversations()) {
 			menu.addItem((item) =>
@@ -228,7 +232,7 @@ export class ChatView extends ItemView {
 			);
 		}
 		menu.addSeparator();
-		menu.addItem((item) => item.setTitle("New conversation in this note").setIcon("plus").onClick(() => void this.chat.startNew()));
+		menu.addItem((item) => item.setTitle(`New conversation ${this.where()}`).setIcon("plus").onClick(() => void this.chat.startNew()));
 		menu.addItem((item) => item.setTitle("Browse all conversations…").setIcon("search").onClick(() => this.plugin.browseConversations()));
 		menu.showAtMouseEvent(event);
 	}
@@ -237,13 +241,13 @@ export class ChatView extends ItemView {
 		if (!this.messagesEl) return;
 		const { notePath, state } = this.chat;
 		const count = this.chat.conversations().length;
-		this.noteNameEl.setText(notePath ? `· ${notePath.replace(/\.md$/, "").split("/").pop()}` : "");
-		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} in this note ▾`);
+		this.noteNameEl.setText(`· ${notePath ? notePath.replace(/\.md$/, "").split("/").pop() : "Vault"}`);
+		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} ${this.where()} ▾`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		if (this.ready) this.statusEl.setText(`${this.model()} · thinking ${this.thinking()} · ${this.ready.extensions.length} pi plugins`);
 		this.messagesEl.empty();
 		if (state.blocks.length === 0) {
-			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: "Start a conversation about this note. Type / to pick the model, thinking level, a skill or a prompt template." });
+			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: `Start a conversation about ${this.chat.notePath ? "this note" : "your vault"}. Type / to pick the model, thinking level, a skill or a prompt template.` });
 		}
 		for (const block of state.blocks) {
 			if (block.kind === "user") this.messagesEl.createDiv({ cls: "pi-agent-user", text: block.text });
