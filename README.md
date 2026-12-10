@@ -48,7 +48,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
 ## Use
 
 - **Chat**: the ribbon's bot icon or the command *Pi Agent: Open chat for the current note*. The
-  sidebar follows the open note and shows its latest conversation.
+  sidebar follows the open note and shows its latest conversation. *Toggle chat sidebar* opens the
+  chat, or collapses the right sidebar when the chat is already showing.
 - **Switch conversations**: the dropdown under the title lists the note's conversations; *+* starts a
   new one. *Browse all conversations* searches every note's conversations.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a
