@@ -27,18 +27,23 @@ in its own `data.json` and follows renamed notes and folders.
 
 Requires Obsidian desktop, Node.js 22.19 or later, and npm.
 
-```sh
-npm install
-npm run build
-PLUGIN=/path/to/vault/.obsidian/plugins/pi-agent
-mkdir -p "$PLUGIN/agent"
-cp main.js manifest.json styles.css "$PLUGIN/"
-cp agent/host.js agent/package.json agent/package-lock.json "$PLUGIN/agent/"
-```
+**With BRAT:** install the BRAT plugin, run *BRAT: Add a beta plugin for testing*, enter
+`gefersonhess/pi-obsidian`, then enable **Pi Agent** under Settings → Community plugins.
 
-Enable **Pi Agent** under Settings → Community plugins. The first time you open the chat, the plugin
-runs `npm install` in `agent/` (a minute or so). If Obsidian can't find `node`, set the full path in
-the plugin settings (`which node`).
+**By hand:** download `main.js`, `manifest.json` and `styles.css` from the latest
+[release](https://github.com/gefersonhess/pi-obsidian/releases) into
+`<vault>/.obsidian/plugins/pi-agent/` and enable the plugin.
+
+The agent helper is bundled inside `main.js`. The first time you open the chat, the plugin writes
+it to `agent/` in the plugin folder and runs `npm install` there (a minute or so); it reinstalls
+only when an update changes the helper's dependencies. If Obsidian can't find `node`, set the
+full path in the plugin settings (`which node`).
+
+## Release
+
+Bump `version` in `manifest.json` and `package.json`, add it to `versions.json`, then push a tag
+with the same version (no `v` prefix). The Release workflow tests, builds and publishes
+`main.js`, `manifest.json` and `styles.css`.
 
 ## Use
 
