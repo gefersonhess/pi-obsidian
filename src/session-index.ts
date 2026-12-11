@@ -31,7 +31,7 @@ export class SessionIndex {
 		const record: SessionRecord = {
 			conversationId,
 			notePath,
-			title: UNTITLED,
+			title: defaultTitle(notePath),
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -43,17 +43,26 @@ export class SessionIndex {
 	recordPrompt(conversationId: number, prompt: string, now = Date.now()): void {
 		const record = this.get(conversationId);
 		if (!record) return;
-		if (record.title === UNTITLED) record.title = titleFrom(prompt);
+		if (isDefaultTitle(record.title, record.notePath)) record.title = titleFrom(prompt, record.notePath);
 		record.updatedAt = now;
+		this.save(this.records);
+	}
+
+	rename(conversationId: number, title: string): void {
+		const record = this.get(conversationId);
+		if (!record) return;
+		record.title = title.trim() || defaultTitle(record.notePath);
 		this.save(this.records);
 	}
 
 	moveNote(oldPath: string, newPath: string): void {
 		let changed = false;
 		for (const record of this.records) {
+			const prevPath = record.notePath;
 			if (record.notePath === oldPath) record.notePath = newPath;
 			else if (record.notePath.startsWith(`${oldPath}/`)) record.notePath = newPath + record.notePath.slice(oldPath.length);
 			else continue;
+			if (isDefaultTitle(record.title, prevPath)) record.title = defaultTitle(record.notePath);
 			changed = true;
 		}
 		if (changed) this.save(this.records);
@@ -65,7 +74,16 @@ export class SessionIndex {
 	}
 }
 
-function titleFrom(prompt: string): string {
+export function defaultTitle(notePath: string | undefined): string {
+	const name = notePath ? notePath.replace(/\.md$/, "").split("/").pop() : "";
+	return name ? `New conversation (${name})` : UNTITLED;
+}
+
+function isDefaultTitle(title: string, notePath: string): boolean {
+	return title === UNTITLED || title === defaultTitle(notePath);
+}
+
+function titleFrom(prompt: string, notePath: string): string {
 	const line = prompt.trim().split("\n")[0] ?? "";
-	return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH)}…` : line || UNTITLED;
+	return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH)}…` : line || defaultTitle(notePath);
 }

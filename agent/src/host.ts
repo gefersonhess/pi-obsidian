@@ -1,8 +1,8 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { getAgentDir, type LoadExtensionsResult, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { DefaultPackageManager, getAgentDir, type LoadExtensionsResult, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { prepareExtensions, startExtensionHost } from "@elflodge/pi-durable-extension-adapter";
@@ -25,26 +25,23 @@ async function main(): Promise<void> {
 	const model = await initialModel(settings, models);
 	log(`pi config ${agentDir}, model ${model ? `${model.provider}/${model.modelId}` : "none available"}`);
 
-	const resources = await loadPiResources(vault, agentDir, settings);
+	const [resources, resolved] = await Promise.all([
+		loadPiResources(vault, agentDir, settings),
+		new DefaultPackageManager({ cwd: vault, agentDir, settingsManager: settings }).resolve(),
+	]);
 	log(`pi resources: ${JSON.stringify(resources.summary)}`);
 
-	const sources = [
-		...settings.getPackages().map((entry) => (typeof entry === "string" ? entry : entry.source)),
-		...settings.getExtensionPaths().filter((path) => !path.startsWith("builtin:")),
-		...(await globalExtensions(agentDir)),
-	];
+	const sources = resolved.extensions.filter((entry) => entry.enabled).map((entry) => entry.path);
 	log(`extension sources: ${sources.join(", ") || "none"}`);
-	const prepared = await prepareExtensions({
-		sources,
-		dir: join(dataDir, "extensions"),
-		npmCommand: settings.getNpmCommand(),
-	});
+	const [prepared, commands] = await Promise.all([
+		prepareExtensions({
+			sources,
+			dir: join(dataDir, "extensions"),
+			npmCommand: settings.getNpmCommand(),
+		}),
+		loadPlugins(sources, vault, models),
+	]);
 	for (const failure of prepared.failures) log(`extension ${failure.source} failed: ${failure.message}`);
-	const commands = await loadPlugins(
-		prepared.extensions.map((extension) => extension.path),
-		vault,
-		models,
-	);
 	const dialogs = new Dialogs();
 	const extensionHost = startExtensionHost({
 		prepared,
@@ -92,14 +89,6 @@ async function main(): Promise<void> {
 	log("stopped");
 }
 
-async function globalExtensions(agentDir: string): Promise<string[]> {
-	const dir = join(agentDir, "extensions");
-	const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-	return entries
-		.filter((entry) => entry.isDirectory() || /\.(ts|js)$/.test(entry.name))
-		.map((entry) => join(dir, entry.name));
-}
-// lelelele
 main().catch((error: unknown) => {
 	log(`fatal: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 	process.exit(1);

@@ -53,8 +53,9 @@ afterAll(async () => {
 });
 
 it("runs a note conversation on pi-durable with the user's pi model, extensions, context and prompt templates", async () => {
-	const info = await ready;
-	expect(info).toMatchObject({ model: "fake/fake-1", failures: [], resources: { skills: ["vault-tidy"], prompts: ["stamp"] } });
+	const info = (await ready) as { model: string; failures: unknown[]; extensions: string[]; resources: { skills: string[]; prompts: string[] } };
+	expect(info).toMatchObject({ model: "fake/fake-1", failures: [], resources: { prompts: ["stamp"] } });
+	expect(info.resources.skills).toContain("vault-tidy");
 	expect(info.extensions).toEqual([expect.stringContaining("stamp.js")]);
 
 	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Projects/Kickoff.md" });

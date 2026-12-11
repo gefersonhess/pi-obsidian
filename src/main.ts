@@ -82,6 +82,11 @@ export default class PiAgentPlugin extends Plugin {
 		});
 		this.registerEvent(this.app.workspace.on("file-open", (file) => this.chatViews().forEach((view) => view.showNote(file))));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.sessions.moveNote(oldPath, file.path)));
+		this.app.workspace.onLayoutReady(() => {
+			void this.ensureAgent()
+				.then(() => this.agent.start())
+				.catch(() => undefined);
+		});
 	}
 
 	async onunload(): Promise<void> {

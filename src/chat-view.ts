@@ -1,10 +1,11 @@
-import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
+import { ChoiceModal } from "./choice-modal";
 import type { Block } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
-import type { SessionRecord } from "./session-index";
+import { defaultTitle, type SessionRecord } from "./session-index";
 
 export const CHAT_VIEW = "pi-agent-chat";
 
@@ -282,6 +283,21 @@ export class ChatView extends ItemView {
 		}
 		menu.addSeparator();
 		menu.addItem((item) => item.setTitle(`New conversation ${this.where()}`).setIcon("plus").onClick(() => void this.chat.startNew()));
+		if (this.chat.current) {
+			const current = this.chat.current;
+			menu.addItem((item) =>
+				item
+					.setTitle("Rename conversation…")
+					.setIcon("pencil")
+					.onClick(() => new RenameConversationModal(this.app, current.title, (title) => this.chat.rename(title)).open()),
+			);
+			menu.addItem((item) =>
+				item
+					.setTitle("Delete conversation")
+					.setIcon("trash")
+					.onClick(() => void this.chat.deleteCurrent()),
+			);
+		}
 		menu.addItem((item) => item.setTitle("Browse all conversations…").setIcon("search").onClick(() => this.plugin.browseConversations()));
 		menu.addSeparator();
 		menu.addItem((item) => item.setTitle("Open a pi terminal session…").setIcon("terminal").onClick(() => void this.plugin.openTerminalSession()));
@@ -295,24 +311,69 @@ export class ChatView extends ItemView {
 		const { notePath, state } = this.chat;
 		const count = this.chat.conversations().length;
 		this.noteNameEl.setText(notePath ? notePath.replace(/\.md$/, "").split("/").pop()! : "Vault");
-		this.pickerEl.setText(this.chat.current?.title ?? "New conversation");
+		this.pickerEl.setText(this.chat.current?.title ?? defaultTitle(notePath));
 		this.pickerEl.setAttr("title", `${count} ${count === 1 ? "conversation" : "conversations"} ${this.where()}`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		this.sendEl.toggleClass("is-busy", state.busy);
-		if (this.ready) {
-			this.statusEl.setText(`${this.model()} · thinking ${this.thinking()}`);
-			this.statusEl.setAttr("title", `Thinking ${this.thinking()}. ${this.ready.extensions.length} pi plugins, ${this.ready.resources.skills.length} skills. Type /model or /thinking to change.`);
-		}
+		this.renderStatus();
 		this.renderMessages(state.blocks, state.busy);
+	}
+
+	private renderStatus(): void {
+		if (!this.ready) {
+			if (!this.statusEl.getText()) this.statusEl.setText("Starting pi…");
+			return;
+		}
+		this.statusEl.empty();
+		this.statusEl.setAttr("title", `Thinking ${this.thinking()}. ${this.ready.extensions.length} pi plugins, ${this.ready.resources.skills.length} skills. Click or type /model or /thinking to change.`);
+		const modelEl = this.statusEl.createSpan({ cls: "pi-agent-status-link", text: this.model(), attr: { title: "Click to switch model" } });
+		modelEl.onclick = () => void this.pickModel();
+		this.statusEl.createSpan({ text: " · " });
+		const thinkingEl = this.statusEl.createSpan({
+			cls: "pi-agent-status-link",
+			text: `thinking ${this.thinking()}`,
+			attr: { title: "Click to change thinking level" },
+		});
+		thinkingEl.onclick = (event) => this.pickThinking(event);
+	}
+
+	private async pickModel(): Promise<void> {
+		if (this.models.length === 0) {
+			try {
+				this.models = await this.plugin.agent.models();
+			} catch (error) {
+				new Notice(`pi: couldn't list models: ${(error as Error).message}`);
+				return;
+			}
+		}
+		new ChoiceModal(this.app, this.models, "Switch conversation model…", (model) => {
+			void this.chat.choose({ model }).catch((error: Error) => new Notice(`pi: ${error.message}`));
+		}).open();
+	}
+
+	private pickThinking(event: MouseEvent): void {
+		const levels = this.chat.settings?.thinkingLevels ?? THINKING_LEVELS;
+		const current = this.thinking();
+		const menu = new Menu();
+		for (const level of levels) {
+			menu.addItem((item) =>
+				item
+					.setTitle(level)
+					.setChecked(level === current)
+					.onClick(() => void this.chat.choose({ thinkingLevel: level }).catch((error: Error) => new Notice(`pi: ${error.message}`))),
+			);
+		}
+		menu.showAtMouseEvent(event);
 	}
 
 	private renderMessages(blocks: Block[], busy: boolean): void {
 		const el = this.messagesEl;
-		if (this.shownConversation !== this.chat.conversationId) {
+		const switched = this.shownConversation !== this.chat.conversationId;
+		if (switched) {
 			this.shownConversation = this.chat.conversationId;
 			this.openTools.clear();
 		}
-		const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+		const atBottom = switched || el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 		blocks.forEach((block, index) => {
 			const key = JSON.stringify(block);
 			const old = this.rendered[index];
@@ -335,7 +396,7 @@ export class ChatView extends ItemView {
 			this.trailerEl.createDiv({ text: `Ask about ${this.chat.notePath ? "this note" : "your vault"}.` });
 			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template. Shift+Enter adds a line." });
 		}
-		if (atBottom || busy) el.scrollTop = el.scrollHeight;
+		if (atBottom) el.scrollTop = el.scrollHeight;
 	}
 
 	private blockEl(block: Block, index: number): HTMLElement {
@@ -385,4 +446,30 @@ function ago(time: number): string {
 	if (minutes < 60) return `${minutes} min`;
 	if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h`;
 	return `${Math.round(minutes / 1440)} d`;
+}
+
+class RenameConversationModal extends Modal {
+	constructor(
+		app: App,
+		private readonly initial: string,
+		private readonly onRename: (title: string) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.modalEl.addClass("pi-agent-quick");
+		this.setTitle("Rename conversation");
+		const input = this.contentEl.createEl("input", { type: "text", value: this.initial, attr: { "aria-label": "Conversation title" } });
+		input.onkeydown = (event) => {
+			if (event.key !== "Enter" || event.isComposing) return;
+			event.preventDefault();
+			this.onRename(input.value);
+			this.close();
+		};
+		window.setTimeout(() => {
+			input.focus();
+			input.select();
+		});
+	}
 }

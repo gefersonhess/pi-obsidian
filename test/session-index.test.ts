@@ -18,16 +18,21 @@ describe("SessionIndex", () => {
 		expect(sessions.all().map((r) => r.conversationId)).toEqual([1, 3, 2]);
 	});
 
-	it("names a conversation after its first prompt only", () => {
+	it("names a conversation after its note by default, then after its first prompt, and supports renaming", () => {
 		const { index: sessions } = index();
-		sessions.add(1, "A.md", 100);
+		expect(sessions.add(1, "Projects/A.md", 100).title).toBe("New conversation (A)");
+		expect(sessions.add(2, "", 100).title).toBe("New conversation");
 		sessions.recordPrompt(1, "Plan the launch\nwith details", 200);
 		sessions.recordPrompt(1, "Second question", 300);
-
 		expect(sessions.get(1)?.title).toBe("Plan the launch");
+
+		sessions.rename(1, "  Launch plan  ");
+		expect(sessions.get(1)?.title).toBe("Launch plan");
+		sessions.rename(1, "   ");
+		expect(sessions.get(1)?.title).toBe("New conversation (A)");
 	});
 
-	it("follows renamed notes and folders", () => {
+	it("follows renamed notes and folders, updating default titles", () => {
 		const { index: sessions, saved } = index();
 		sessions.add(1, "Projects/A.md", 1);
 		sessions.add(2, "Projects/Sub/B.md", 2);
@@ -37,6 +42,7 @@ describe("SessionIndex", () => {
 		sessions.moveNote("Other.md", "Renamed.md");
 
 		expect(sessions.all().map((r) => r.notePath)).toEqual(["Renamed.md", "Archive/Projects/Sub/B.md", "Archive/Projects/A.md"]);
+		expect(sessions.get(3)?.title).toBe("New conversation (Renamed)");
 		expect(saved.at(-1)?.map((r) => r.notePath)).toContain("Renamed.md");
 	});
 

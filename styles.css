@@ -46,6 +46,8 @@
 .pi-agent-composer textarea { resize: none; width: 100%; max-height: 240px; border-radius: var(--radius-m); }
 .pi-agent-footer { display: flex; align-items: center; gap: 8px; }
 .pi-agent-status { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-status-link { cursor: pointer; }
+.pi-agent-status-link:hover { color: var(--text-normal); text-decoration: underline; }
 .pi-agent-quick input { width: 100%; font-size: var(--font-ui-medium); }
 .pi-agent-quick-hint { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: 8px; }
 .pi-agent-dialog-input, .pi-agent-dialog-editor { width: 100%; }

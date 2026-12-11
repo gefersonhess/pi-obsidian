@@ -62,6 +62,20 @@ export class NoteChat {
 		return this.open(undefined);
 	}
 
+	rename(title: string): void {
+		if (this.conversationId === undefined) return;
+		this.sessions.rename(this.conversationId, title);
+		this.changed();
+	}
+
+	async deleteCurrent(): Promise<void> {
+		if (this.conversationId === undefined) return;
+		const id = this.conversationId;
+		await this.stop().catch(() => undefined);
+		this.sessions.remove(id);
+		await this.open(this.conversations()[0]);
+	}
+
 	async send(text: string): Promise<void> {
 		const notePath = this.notePath ?? "";
 		if (!text.trim()) return;
