@@ -34,12 +34,12 @@ export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
 	const messages = view.entries.flatMap((entry) => (entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[])));
-	const results = new Map(messages.filter((m) => m.role === "toolResult").map((m) => [m.toolCallId, m.isError === true]));
 
 	const blocks: Block[] = [];
-	for (const message of messages) {
+	messages.forEach((message, index) => {
 		if (message.role === "user") pushText(blocks, "user", textOf(message.content));
-		if (message.role !== "assistant") continue;
+		if (message.role !== "assistant") return;
+		const results = resultsAfter(messages, index);
 		for (const part of partsOf(message.content)) {
 			if (part.type === "text") pushText(blocks, "assistant", part.text ?? "");
 			if (part.type === "toolCall") {
@@ -49,7 +49,7 @@ export function chatState(view: ViewLike): ChatState {
 			}
 		}
 		if (message.stopReason === "error" && message.errorMessage) blocks.push({ kind: "notice", text: message.errorMessage });
-	}
+	});
 	if (live.generation?.message) pushText(blocks, "assistant", textOf(live.generation.message.content));
 	if (live.generation?.retry) blocks.push({ kind: "notice", text: `Retrying: ${live.generation.retry.error}` });
 	if (!busy && live.runFailure && live.runFailure.reason !== "aborted") {
@@ -62,6 +62,16 @@ export function chatState(view: ViewLike): ChatState {
 export function lastAnswer(view: ViewLike): string {
 	const blocks = chatState(view).blocks;
 	return [...blocks].reverse().find((block) => block.kind === "assistant")?.text ?? "";
+}
+
+/** Whether each tool call of the assistant message at `index` failed. Some providers reuse call ids across turns. */
+function resultsAfter(messages: Message[], index: number): Map<string | undefined, boolean> {
+	const results = new Map<string | undefined, boolean>();
+	for (const message of messages.slice(index + 1)) {
+		if (message.role !== "toolResult") break;
+		results.set(message.toolCallId, message.isError === true);
+	}
+	return results;
 }
 
 function pushText(blocks: Block[], kind: "user" | "assistant", text: string): void {

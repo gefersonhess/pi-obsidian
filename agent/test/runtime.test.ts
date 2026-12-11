@@ -100,6 +100,21 @@ describe("AgentRuntime", () => {
 		expect(history?.blocks.map((b) => b.text)).toEqual(["remember this", "first answer"]);
 	});
 
+	it("shows each tool call's own outcome when the provider reuses call ids across turns", async () => {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("read", { path: "missing.md" }, { id: "call_1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("write", { path: "made.md", content: "x" }, { id: "call_1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "go"));
+		expect(state.blocks.filter((block) => block.kind === "tool")).toEqual([
+			{ kind: "tool", text: "read missing.md", status: "error" },
+			{ kind: "tool", text: "write made.md", status: "done" },
+		]);
+	});
+
 	it("lists models of providers that only know them after fetching their catalog", async () => {
 		let fetched = false;
 		const provider = Object.assign(Object.create(faux.provider), {
