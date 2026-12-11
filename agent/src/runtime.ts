@@ -201,6 +201,26 @@ export class AgentRuntime {
 		}
 	}
 
+	/** Rewrites `passage` from `notePath` as `request` says, and returns only the new text. */
+	async rewrite(passage: string, request: string, notePath: string, model?: string): Promise<string> {
+		const scratch = await openWorkspace(this.options, new MemoryStorage());
+		try {
+			const conversation = await scratch.harness.createConversation(
+				{ ownership: { kind: "ownerless" }, agent: this.agent(rewriteInstructions(notePath), model) },
+				context,
+			);
+			const content = `${request}\n\n<passage>\n${passage}\n</passage>`;
+			const settled = await (await conversation.submit({ type: "input", content }, context)).wait(context);
+			const watch = await conversation.watch(context);
+			const answer = lastAnswer(watch.value);
+			await watch.stop();
+			if (!answer) throw new Error(`No answer (${settled.status}).`);
+			return answer.replace(/^```[\w-]*\n([\s\S]*?)\n```$/, "$1");
+		} finally {
+			await scratch.harness.close(context);
+		}
+	}
+
 	async close(): Promise<void> {
 		const attached = await Promise.allSettled(this.attached.values());
 		for (const result of attached) if (result.status === "fulfilled") await result.value.close();
@@ -264,6 +284,13 @@ function noteInstructions(vault: string, notePath: string): string {
 		notePath
 			? `This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`
 			: "This conversation is about the vault as a whole, not one note.",
+	].join("\n");
+}
+
+function rewriteInstructions(notePath: string): string {
+	return [
+		`You rewrite a passage from the note "${notePath}" in the user's Obsidian vault, as the user asks.`,
+		"Reply with only the rewritten passage, in the same Markdown style, with no preamble, explanation or code fences. Don't use tools or edit files.",
 	].join("\n");
 }
 

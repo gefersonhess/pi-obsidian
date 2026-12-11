@@ -130,6 +130,10 @@ export class AgentClient {
 		return (await this.request<{ models: string[] }>({ type: "models" })).models;
 	}
 
+	async rewrite(passage: string, request: string, notePath: string, model?: string): Promise<string> {
+		return (await this.request<{ text: string }>({ type: "rewrite", passage, request, notePath, model })).text;
+	}
+
 	async terminalSessions(): Promise<TerminalSession[]> {
 		return (await this.request<{ sessions: TerminalSession[] }>({ type: "terminalSessions" })).sessions;
 	}

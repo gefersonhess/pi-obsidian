@@ -17,8 +17,8 @@
 .pi-agent-markdown { overflow-wrap: anywhere; }
 .pi-agent-markdown > :first-child { margin-top: 0; }
 .pi-agent-markdown > :last-child { margin-bottom: 0; }
-.pi-agent-copy { position: absolute; top: -6px; right: -4px; opacity: 0; transition: opacity 0.15s; background: var(--background-primary); }
-.pi-agent-assistant:hover .pi-agent-copy, .pi-agent-copy:focus-visible { opacity: 1; }
+.pi-agent-answer-actions { position: absolute; top: -6px; right: -4px; display: flex; gap: 2px; opacity: 0; transition: opacity 0.15s; background: var(--background-primary); border-radius: var(--radius-s); }
+.pi-agent-assistant:hover .pi-agent-answer-actions, .pi-agent-answer-actions:focus-within { opacity: 1; }
 .pi-agent-tool summary, .pi-agent-notice { display: flex; align-items: center; gap: 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); min-width: 0; }
 .pi-agent-tool { padding: 2px 8px; border-left: 2px solid var(--background-modifier-border); font-size: var(--font-ui-smaller); color: var(--text-muted); }
 .pi-agent-tool summary { list-style: none; cursor: pointer; border-radius: var(--radius-s); }
