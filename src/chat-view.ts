@@ -150,6 +150,14 @@ export class ChatView extends ItemView {
 		return this.chat.open(record);
 	}
 
+	get notePath(): string {
+		return this.chat.notePath ?? "";
+	}
+
+	get conversationId(): number | undefined {
+		return this.chat.conversationId;
+	}
+
 	focusInput(): void {
 		this.inputEl?.focus();
 	}
@@ -267,6 +275,10 @@ export class ChatView extends ItemView {
 		menu.addSeparator();
 		menu.addItem((item) => item.setTitle(`New conversation ${this.where()}`).setIcon("plus").onClick(() => void this.chat.startNew()));
 		menu.addItem((item) => item.setTitle("Browse all conversations…").setIcon("search").onClick(() => this.plugin.browseConversations()));
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Open a pi terminal session…").setIcon("terminal").onClick(() => void this.plugin.openTerminalSession()));
+		if (this.chat.conversationId !== undefined)
+			menu.addItem((item) => item.setTitle("Continue in the terminal").setIcon("square-terminal").onClick(() => void this.plugin.continueInTerminal()));
 		menu.showAtMouseEvent(event);
 	}
 

@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChatState } from "../../src/protocol";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AgentRuntime, type AttachExtensions, type InputResult } from "../src/runtime";
 
 let vault: string;
@@ -23,6 +24,7 @@ afterEach(async () => {
 });
 
 async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider } = {}): Promise<AgentRuntime> {
+	const sessionDir = join(vault, ".pi-sessions");
 	const models = createModels();
 	models.setProvider(options.provider ?? faux.provider);
 	const model = faux.getModel();
@@ -32,6 +34,7 @@ async function open(options: { attach?: AttachExtensions; db?: string; provider?
 		models,
 		model: { provider: model.provider, modelId: model.id },
 		attach: options.attach,
+		sessionDir,
 	});
 	opened.push(runtime);
 	return runtime;
@@ -128,6 +131,28 @@ describe("AgentRuntime", () => {
 		expect(JSON.parse(write?.kind === "tool" ? write.args : "")).toEqual({ path: "made.md", content: "hello there" });
 		expect(write).toMatchObject({ status: "done", output: expect.stringContaining("made.md") });
 		expect(read).toMatchObject({ status: "error", output: expect.stringMatching(/missing\.md|ENOENT|not found/i) });
+	});
+
+	it("hands a conversation to pi in the terminal and picks a terminal session up again", async () => {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("write", { path: "plan.md", content: "- ship" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Wrote the plan."),
+			(context) => fauxAssistantMessage(`I remember: ${JSON.stringify(context.messages).includes("Wrote the plan.") ? "yes" : "no"}`),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Plan.md");
+		await settledState(runtime, id, () => runtime.prompt(id, "write a plan"));
+
+		const exported = await runtime.exportSession(id);
+		const sessions = await runtime.terminalSessions();
+		expect(sessions).toEqual([expect.objectContaining({ path: exported.path, id: exported.sessionId, title: "write a plan", messageCount: 4 })]);
+		const piSession = SessionManager.open(exported.path, join(vault, ".pi-sessions")).buildSessionContext().messages;
+		expect(piSession.map((message) => message.role)).toEqual(["user", "assistant", "toolResult", "assistant"]);
+
+		const imported = await runtime.importSession(exported.path, "Other.md");
+		expect(imported).not.toBe(id);
+		const state = await settledState(runtime, imported, () => runtime.prompt(imported, "do you remember?"));
+		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "do you remember?", "I remember: yes"]);
 	});
 
 	it("lists models of providers that only know them after fetching their catalog", async () => {

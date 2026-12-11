@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { ChatState, ConversationSettings, DialogRequest, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, DialogRequest, SettingsChange, TerminalSession } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
 
 declare const AGENT_FILES: Record<string, string>;
@@ -128,6 +128,18 @@ export class AgentClient {
 
 	async models(): Promise<string[]> {
 		return (await this.request<{ models: string[] }>({ type: "models" })).models;
+	}
+
+	async terminalSessions(): Promise<TerminalSession[]> {
+		return (await this.request<{ sessions: TerminalSession[] }>({ type: "terminalSessions" })).sessions;
+	}
+
+	async importSession(path: string, notePath: string): Promise<number> {
+		return (await this.request<{ conversationId: number }>({ type: "importSession", path, notePath })).conversationId;
+	}
+
+	exportSession(conversationId: number): Promise<{ path: string; sessionId: string }> {
+		return this.request({ type: "exportSession", conversationId });
 	}
 
 	settings(conversationId: number): Promise<ConversationSettings> {

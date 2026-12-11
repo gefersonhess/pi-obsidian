@@ -17,6 +17,15 @@ export interface DialogRequest {
 	args: unknown[];
 }
 
+/** A pi session in the vault, such as one started by pi in the terminal. */
+export interface TerminalSession {
+	path: string;
+	id: string;
+	title: string;
+	modified: number;
+	messageCount: number;
+}
+
 export interface ConversationSettings {
 	model: string | null;
 	thinkingLevel: string;
