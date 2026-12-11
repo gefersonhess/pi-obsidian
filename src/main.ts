@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { showDialog } from "./dialogs";
 import {
 	FileSystemAdapter,
 	FuzzySuggestModal,
@@ -144,6 +145,7 @@ export default class PiAgentPlugin extends Plugin {
 			dataDir: join(pluginDir, "data"),
 			vault: adapter.getBasePath(),
 			log: (message) => console.error(`[pi-agent] ${message}`),
+			dialog: (request) => showDialog(this.app, request),
 		});
 	}
 }

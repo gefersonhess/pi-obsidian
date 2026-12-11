@@ -9,6 +9,14 @@ export interface ChatState {
 	busy: boolean;
 }
 
+/** A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. */
+export interface DialogRequest {
+	dialogId: number;
+	conversationId: number;
+	method: "select" | "confirm" | "input" | "editor" | "notify";
+	args: unknown[];
+}
+
 export interface ConversationSettings {
 	model: string | null;
 	thinkingLevel: string;

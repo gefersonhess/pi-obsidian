@@ -48,3 +48,5 @@
 .pi-agent-status { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-quick input { width: 100%; font-size: var(--font-ui-medium); }
 .pi-agent-quick-hint { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: 8px; }
+.pi-agent-dialog-input, .pi-agent-dialog-editor { width: 100%; }
+.pi-agent-dialog-editor { min-height: 160px; font-family: var(--font-monospace); }

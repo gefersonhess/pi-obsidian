@@ -1,9 +1,9 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AgentClient } from "../src/agent-client";
+import { AgentClient, type AgentClientOptions } from "../src/agent-client";
 import { NoteChat } from "../src/note-chat";
-import type { ChatState } from "../src/protocol";
+import type { ChatState, DialogRequest } from "../src/protocol";
 import { SessionIndex, type SessionRecord } from "../src/session-index";
 import { fakePi, lastRole, lastUserText, type FakePi } from "./fake-pi";
 
@@ -16,6 +16,7 @@ beforeAll(async () => {
 		const asked = lastUserText(body);
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
 		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
+		if (asked.includes("ask me") && lastRole(body) !== "tool") return { toolCall: "ask_user" };
 		return { text: `answer to: ${asked}` };
 	});
 	const modelsFile = join(pi.agentDir, "models.json");
@@ -51,10 +52,16 @@ async function writePluginProviders(baseUrl: string): Promise<void> {
 export default (pi) => pi.registerProvider(createProvider({ id: "fetching", name: "Fetching", auth: { apiKey: envApiKeyAuth("key", ["FETCHING_KEY"]) }, models: [], api: openAICompletionsApi(), fetchModels: async () => [${model("fetched", "fetching")}] }));`,
 	);
 	process.env.FETCHING_KEY = "test";
+	await writeFile(
+		join(dir, "ask.ts"),
+		`export default (pi) => pi.registerTool({ name: "ask_user", label: "Ask", description: "Asks the user", parameters: { type: "object", properties: {} },
+	async execute(_id, _params, _signal, _onUpdate, ctx) { return { content: [{ type: "text", text: "user said " + (await ctx.ui.confirm("Go ahead?", "It edits notes")) }], details: {} }; } });`,
+	);
 }
 
-function client(): AgentClient {
+function client(dialog?: AgentClientOptions["dialog"]): AgentClient {
 	const agent = new AgentClient({
+		dialog,
 		nodePath: process.execPath,
 		agentDir: join(__dirname, "..", "agent"),
 		dataDir: join(pi.root, "data"),
@@ -185,4 +192,19 @@ it("chats about the whole vault when no note is open, and picks that conversatio
 	await later.showNote("");
 	await expect.poll(() => texts(later.state), { timeout: 30_000 }).toContain("answer to: hello vault");
 	await later.dispose();
+}, 60_000);
+
+it("shows a pi plugin's confirm dialog and gives the plugin the answer", async () => {
+	const asked: DialogRequest[] = [];
+	const agent = client(async (request) => {
+		asked.push(request);
+		return true;
+	});
+	const chat = chatWith(agent);
+	await chat.showNote("Dialogs.md");
+	await chat.send("ask me first");
+	await settle(chat, "answer to: ask me first");
+	expect(asked).toEqual([expect.objectContaining({ conversationId: chat.conversationId, method: "confirm", args: ["Go ahead?", "It edits notes", null] })]);
+	expect(chat.state.blocks).toContainEqual(expect.objectContaining({ kind: "tool", status: "done", output: "user said true" }));
+	await chat.dispose();
 }, 60_000);
