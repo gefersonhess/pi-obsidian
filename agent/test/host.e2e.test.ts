@@ -71,7 +71,7 @@ it("runs a note conversation on pi-durable with the user's pi model, extensions,
 	await host.request({ type: "prompt", conversationId, text: "/stamp Geferson" });
 	const state = await settled;
 
-	expect(state.blocks).toEqual([
+	expect(state.blocks).toMatchObject([
 		{ kind: "user", text: "Stamp the vault for Geferson please" },
 		{ kind: "tool", text: "vault_stamp", status: "done" },
 		{ kind: "assistant", text: "Stamped the vault." },

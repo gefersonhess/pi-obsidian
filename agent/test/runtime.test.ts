@@ -109,10 +109,25 @@ describe("AgentRuntime", () => {
 		const runtime = await open();
 		const id = await runtime.conversation(undefined, "Note.md");
 		const state = await settledState(runtime, id, () => runtime.prompt(id, "go"));
-		expect(state.blocks.filter((block) => block.kind === "tool")).toEqual([
+		expect(state.blocks.filter((block) => block.kind === "tool")).toMatchObject([
 			{ kind: "tool", text: "read missing.md", status: "error" },
 			{ kind: "tool", text: "write made.md", status: "done" },
 		]);
+	});
+
+	it("gives each tool call its full arguments and output", async () => {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("write", { path: "made.md", content: "hello there" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("read", { path: "missing.md" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "go"));
+		const [write, read] = state.blocks.filter((block) => block.kind === "tool");
+		expect(JSON.parse(write?.kind === "tool" ? write.args : "")).toEqual({ path: "made.md", content: "hello there" });
+		expect(write).toMatchObject({ status: "done", output: expect.stringContaining("made.md") });
+		expect(read).toMatchObject({ status: "error", output: expect.stringMatching(/missing\.md|ENOENT|not found/i) });
 	});
 
 	it("lists models of providers that only know them after fetching their catalog", async () => {
@@ -168,7 +183,7 @@ describe("AgentRuntime", () => {
 		const state = await settledState(runtime, id, () => runtime.prompt(id, "add milk"));
 
 		expect(await readFile(join(vault, "Inbox/todo.md"), "utf8")).toBe("- milk");
-		expect(state.blocks).toContainEqual({ kind: "tool", text: "write Inbox/todo.md", status: "done" });
+		expect(state.blocks).toContainEqual(expect.objectContaining({ kind: "tool", text: "write Inbox/todo.md", status: "done" }));
 		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "Wrote it" });
 	});
 

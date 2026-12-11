@@ -29,6 +29,7 @@ interface Live {
 }
 
 const ARG_PREVIEW = 80;
+const OUTPUT_LIMIT = 4000;
 
 export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
@@ -44,8 +45,9 @@ export function chatState(view: ViewLike): ChatState {
 			if (part.type === "text") pushText(blocks, "assistant", part.text ?? "");
 			if (part.type === "toolCall") {
 				const result = results.get(part.id);
-				const status = result === undefined ? (busy ? "running" : "error") : result ? "error" : "done";
-				blocks.push({ kind: "tool", text: describeCall(part), status });
+				const status = result === undefined ? (busy ? "running" : "error") : result.isError === true ? "error" : "done";
+				const output = result && clip(textOf(result.content));
+				blocks.push({ kind: "tool", text: describeCall(part), status, args: JSON.stringify(part.arguments ?? {}, null, 2), ...(output && { output }) });
 			}
 		}
 		if (message.stopReason === "error" && message.errorMessage) blocks.push({ kind: "notice", text: message.errorMessage });
@@ -64,14 +66,18 @@ export function lastAnswer(view: ViewLike): string {
 	return [...blocks].reverse().find((block) => block.kind === "assistant")?.text ?? "";
 }
 
-/** Whether each tool call of the assistant message at `index` failed. Some providers reuse call ids across turns. */
-function resultsAfter(messages: Message[], index: number): Map<string | undefined, boolean> {
-	const results = new Map<string | undefined, boolean>();
+/** The results of the tool calls of the assistant message at `index`. Some providers reuse call ids across turns. */
+function resultsAfter(messages: Message[], index: number): Map<string | undefined, Message> {
+	const results = new Map<string | undefined, Message>();
 	for (const message of messages.slice(index + 1)) {
 		if (message.role !== "toolResult") break;
-		results.set(message.toolCallId, message.isError === true);
+		results.set(message.toolCallId, message);
 	}
 	return results;
+}
+
+function clip(text: string): string {
+	return text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}\n… ${text.length - OUTPUT_LIMIT} more characters` : text;
 }
 
 function pushText(blocks: Block[], kind: "user" | "assistant", text: string): void {

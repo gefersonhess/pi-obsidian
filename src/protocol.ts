@@ -1,7 +1,7 @@
 export type Block =
 	| { kind: "user"; text: string }
 	| { kind: "assistant"; text: string }
-	| { kind: "tool"; text: string; status: "running" | "done" | "error" }
+	| { kind: "tool"; text: string; status: "running" | "done" | "error"; args: string; output?: string }
 	| { kind: "notice"; text: string };
 
 export interface ChatState {
