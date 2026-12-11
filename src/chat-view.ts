@@ -195,6 +195,7 @@ export class ChatView extends ItemView {
 				thinkingLevels: this.chat.settings?.thinkingLevels ?? THINKING_LEVELS,
 				skills: resources?.skills ?? [],
 				prompts: resources?.prompts ?? [],
+				commands: this.ready?.commands,
 			}) ?? [];
 		this.selected = 0;
 		this.renderMenu();

@@ -23,6 +23,8 @@ export type InputResult = { action: "continue" } | { action: "transform"; text: 
 
 export interface AttachedExtensions {
 	input(text: string): Promise<InputResult>;
+	/** Runs the extension slash command `name`; false when no extension has it. */
+	command?(name: string, args: string): Promise<boolean>;
 	close(): Promise<void>;
 }
 
@@ -161,7 +163,10 @@ export class AgentRuntime {
 	}
 
 	private async input(extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined, text: string): Promise<string | undefined> {
-		const result = extensions ? await (await extensions).input(text) : { action: "continue" as const };
+		const attached = await extensions;
+		const [, name, args = ""] = /^\/(\S+)\s*([\s\S]*)$/.exec(text) ?? [];
+		if (name && attached?.command && (await attached.command(name, args))) return undefined;
+		const result = attached ? await attached.input(text) : { action: "continue" as const };
 		if (result.action === "handled") return undefined;
 		const content = result.action === "transform" ? result.text : text;
 		return this.options.expand ? this.options.expand(content) : content;

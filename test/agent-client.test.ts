@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,4 +34,15 @@ it("asks for an install when an update changes the dependencies", async () => {
 	agent.prepare(files);
 	await mkdir(join(dir, "agent", "node_modules"));
 	expect(agent.prepare({ ...files, "package.json": '{"dependencies":{"a":"2"}}' })).toBe(true);
+});
+
+it("reinstalls the patched adapter fresh when an update changes its patch", async () => {
+	const patched = { ...files, "patch-adapter.mjs": "// v1" };
+	agent.prepare(patched);
+	const adapter = join(dir, "agent", "node_modules", "@elflodge", "pi-durable-extension-adapter");
+	await mkdir(adapter, { recursive: true });
+	expect(agent.prepare(patched)).toBe(false);
+	expect(agent.prepare({ ...patched, "patch-adapter.mjs": "// v2" })).toBe(true);
+	await expect(readFile(join(adapter, "package.json"))).rejects.toThrow();
+	expect(existsSync(adapter)).toBe(false);
 });

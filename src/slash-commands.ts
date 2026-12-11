@@ -3,6 +3,8 @@ export interface SlashSources {
 	thinkingLevels: string[];
 	skills: string[];
 	prompts: string[];
+	/** Slash commands from pi plugins. */
+	commands?: { name: string; description: string }[];
 }
 
 export type SlashAction =
@@ -40,6 +42,7 @@ function commands(sources: SlashSources): SlashItem[] {
 		{ label: "/new", detail: "Start a new conversation in this note", action: { kind: "new" } },
 		...sources.skills.map((name): SlashItem => ({ label: `/skill:${name}`, detail: "skill", action: { kind: "complete", text: `/skill:${name} ` } })),
 		...sources.prompts.map((name): SlashItem => ({ label: `/${name}`, detail: "prompt template", action: { kind: "complete", text: `/${name} ` } })),
+		...(sources.commands ?? []).map(({ name, description }): SlashItem => ({ label: `/${name}`, detail: description || "plugin command", action: { kind: "complete", text: `/${name} ` } })),
 	];
 }
 

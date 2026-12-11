@@ -38,7 +38,7 @@ async function main(): Promise<void> {
 		npmCommand: settings.getNpmCommand(),
 	});
 	for (const failure of prepared.failures) log(`extension ${failure.source} failed: ${failure.message}`);
-	await registerProviders(
+	const commands = await loadPlugins(
 		prepared.extensions.map((extension) => extension.path),
 		vault,
 		models,
@@ -74,6 +74,7 @@ async function main(): Promise<void> {
 			extensions: prepared.extensions.map((extension) => extension.source),
 			failures: prepared.failures,
 			resources: resources.summary,
+			commands,
 		})}\n`,
 	);
 	log(`ready with ${prepared.extensions.length} extensions`);
@@ -106,13 +107,14 @@ async function importPi<T>(path: string): Promise<T> {
 /**
  * Providers that pi plugins add, such as SAP AI Core, register here the way pi registers them, so they
  * are listed and can fetch their models and log in. The extension bridge adds them only while a
- * conversation runs, and not those that fetch their model list.
+ * conversation runs, and not those that fetch their model list. Returns the plugins' slash commands,
+ * which run in each conversation's own extensions.
  */
-async function registerProviders(paths: string[], cwd: string, models: ModelRuntime): Promise<void> {
+async function loadPlugins(paths: string[], cwd: string, models: ModelRuntime): Promise<{ name: string; description: string }[]> {
 	const { loadExtensions } = await importPi<{ loadExtensions(paths: string[], cwd: string): Promise<LoadExtensionsResult> }>(
 		"core/extensions/loader.js",
 	);
-	const { runtime, errors } = await loadExtensions(paths, cwd);
+	const { runtime, errors, extensions } = await loadExtensions(paths, cwd);
 	for (const error of errors) log(`extension ${error.path} failed to load for its providers: ${error.error}`);
 	const register = (extensionPath: string, apply: () => void) => {
 		try {
@@ -127,6 +129,7 @@ async function registerProviders(paths: string[], cwd: string, models: ModelRunt
 		register(extensionPath, () => models.registerNativeProvider(provider));
 	for (const { definition, extensionPath } of runtime.pendingVirtualModelRegistrations)
 		register(extensionPath, () => models.registerVirtualModel(definition));
+	return extensions.flatMap((extension) => [...extension.commands.values()].map(({ name, description }) => ({ name, description: description ?? "" })));
 }
 
 // findInitialModel is how pi itself picks a model when settings name none.

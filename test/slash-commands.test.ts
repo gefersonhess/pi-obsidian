@@ -41,3 +41,9 @@ it("stops suggesting once a skill or prompt has its arguments", () => {
 	expect(slashSuggestions("/skill:vault-tidy the Inbox", sources)).toBeUndefined();
 	expect(slashSuggestions("/summarize\nmore", sources)).toBeUndefined();
 });
+
+it("offers pi plugins' slash commands with their descriptions", () => {
+	const withPlugins = { ...sources, commands: [{ name: "gateway", description: "Manage model routes" }, { name: "plain", description: "" }] };
+	expect(slashSuggestions("/gat", withPlugins)).toEqual([{ label: "/gateway", detail: "Manage model routes", action: { kind: "complete", text: "/gateway " } }]);
+	expect(slashSuggestions("/plain", withPlugins)?.[0]?.detail).toBe("plugin command");
+});
