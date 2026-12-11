@@ -1,5 +1,6 @@
 import { ItemView, MarkdownRenderer, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
+import type { Block } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
@@ -12,6 +13,8 @@ export class ChatView extends ItemView {
 	private noteNameEl!: HTMLElement;
 	private pickerEl!: HTMLButtonElement;
 	private messagesEl!: HTMLElement;
+	private trailerEl!: HTMLElement;
+	private rendered: { key: string; el: HTMLElement }[] = [];
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
@@ -50,21 +53,25 @@ export class ChatView extends ItemView {
 		root.addClass("pi-agent");
 
 		const header = root.createDiv("pi-agent-header");
-		const titleRow = header.createDiv("pi-agent-title-row");
-		titleRow.createSpan({ cls: "pi-agent-name", text: "pi" });
-		this.noteNameEl = titleRow.createSpan("pi-agent-note");
-		const newButton = titleRow.createEl("button", { cls: "pi-agent-icon-button", attr: { "aria-label": "New conversation" } });
-		setIcon(newButton, "plus");
-		newButton.onclick = () => void this.chat.startNew().then(() => this.inputEl.focus());
-		this.pickerEl = header.createEl("button", { cls: "pi-agent-picker" });
+		this.noteNameEl = header.createDiv("pi-agent-note");
+		const row = header.createDiv("pi-agent-title-row");
+		this.pickerEl = row.createEl("button", { cls: "pi-agent-picker", attr: { "aria-label": "Switch conversation" } });
 		this.pickerEl.onclick = (event) => this.openPicker(event);
+		const newButton = row.createEl("button", { cls: "pi-agent-icon-button clickable-icon", attr: { "aria-label": "New conversation" } });
+		setIcon(newButton, "square-pen");
+		newButton.onclick = () => void this.chat.startNew().then(() => this.inputEl.focus());
 
 		this.messagesEl = root.createDiv("pi-agent-messages");
+		this.trailerEl = this.messagesEl.createDiv("pi-agent-trailer");
+		this.messagesEl.onclick = (event) => this.followLink(event);
 
 		const composer = root.createDiv("pi-agent-composer");
 		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
-		this.inputEl = composer.createEl("textarea", { attr: { rows: "3", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
-		this.inputEl.oninput = () => this.updateMenu();
+		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
+		this.inputEl.oninput = () => {
+			this.fitInput();
+			this.updateMenu();
+		};
 		this.inputEl.onblur = () => window.setTimeout(() => this.closeMenu(), 150);
 		this.inputEl.onkeydown = (event) => {
 			if (event.isComposing) return;
@@ -91,10 +98,14 @@ export class ChatView extends ItemView {
 				event.preventDefault();
 				void this.send();
 			}
+			if (event.key === "Escape" && this.chat.state.busy) {
+				event.preventDefault();
+				void this.chat.stop();
+			}
 		};
 		const footer = composer.createDiv("pi-agent-footer");
 		this.statusEl = footer.createSpan("pi-agent-status");
-		this.sendEl = footer.createEl("button", { cls: "mod-cta", text: "Send" });
+		this.sendEl = footer.createEl("button", { cls: "mod-cta pi-agent-send" });
 		this.sendEl.onclick = () => void (this.chat.state.busy ? this.chat.stop() : this.send());
 
 		this.render();
@@ -150,12 +161,27 @@ export class ChatView extends ItemView {
 			return;
 		}
 		this.inputEl.value = "";
+		this.fitInput();
 		try {
 			await this.chat.send(text);
 		} catch (error) {
 			this.inputEl.value = text;
+			this.fitInput();
 			new Notice(`pi: ${(error as Error).message}`);
 		}
+	}
+
+	private fitInput(): void {
+		this.inputEl.style.height = "auto";
+		this.inputEl.style.height = `${Math.min(this.inputEl.scrollHeight + 2, 240)}px`;
+	}
+
+	private followLink(event: MouseEvent): void {
+		const link = (event.target as HTMLElement).closest("a.internal-link");
+		const target = link?.getAttribute("data-href") ?? link?.getAttribute("href");
+		if (!target) return;
+		event.preventDefault();
+		void this.app.workspace.openLinkText(target, this.chat.notePath ?? "", event.ctrlKey || event.metaKey);
 	}
 
 	private updateMenu(): void {
@@ -245,28 +271,74 @@ export class ChatView extends ItemView {
 		if (!this.messagesEl) return;
 		const { notePath, state } = this.chat;
 		const count = this.chat.conversations().length;
-		this.noteNameEl.setText(`· ${notePath ? notePath.replace(/\.md$/, "").split("/").pop() : "Vault"}`);
-		this.pickerEl.setText(`${this.chat.current?.title ?? "New conversation"} · ${count} ${count === 1 ? "conversation" : "conversations"} ${this.where()} ▾`);
+		this.noteNameEl.setText(notePath ? notePath.replace(/\.md$/, "").split("/").pop()! : "Vault");
+		this.pickerEl.setText(this.chat.current?.title ?? "New conversation");
+		this.pickerEl.setAttr("title", `${count} ${count === 1 ? "conversation" : "conversations"} ${this.where()}`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
-		if (this.ready) this.statusEl.setText(`${this.model()} · thinking ${this.thinking()} · ${this.ready.extensions.length} pi plugins`);
-		this.messagesEl.empty();
-		if (state.blocks.length === 0) {
-			this.messagesEl.createDiv({ cls: "pi-agent-empty", text: `Start a conversation about ${this.chat.notePath ? "this note" : "your vault"}. Type / to pick the model, thinking level, a skill or a prompt template.` });
+		this.sendEl.toggleClass("is-busy", state.busy);
+		if (this.ready) {
+			this.statusEl.setText(`${this.model()} · thinking ${this.thinking()}`);
+			this.statusEl.setAttr("title", `Thinking ${this.thinking()}. ${this.ready.extensions.length} pi plugins, ${this.ready.resources.skills.length} skills. Type /model or /thinking to change.`);
 		}
-		for (const block of state.blocks) {
-			if (block.kind === "user") this.messagesEl.createDiv({ cls: "pi-agent-user", text: block.text });
-			else if (block.kind === "tool") this.messagesEl.createDiv({ cls: `pi-agent-tool is-${block.status}`, text: `${toolMark[block.status]} ${block.text}` });
-			else if (block.kind === "notice") this.messagesEl.createDiv({ cls: "pi-agent-notice", text: block.text });
-			else void MarkdownRenderer.render(this.app, block.text, this.messagesEl.createDiv("pi-agent-assistant"), notePath ?? "", this);
+		this.renderMessages(state.blocks, state.busy);
+	}
+
+	private renderMessages(blocks: Block[], busy: boolean): void {
+		const el = this.messagesEl;
+		const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+		blocks.forEach((block, index) => {
+			const key = JSON.stringify(block);
+			const old = this.rendered[index];
+			if (old?.key === key) return;
+			const fresh = this.blockEl(block);
+			if (old) old.el.replaceWith(fresh);
+			else el.insertBefore(fresh, this.trailerEl);
+			this.rendered[index] = { key, el: fresh };
+		});
+		for (const gone of this.rendered.splice(blocks.length)) gone.el.remove();
+
+		this.trailerEl.empty();
+		this.trailerEl.className = "pi-agent-trailer";
+		if (busy) {
+			this.trailerEl.addClass("pi-agent-working");
+			this.trailerEl.createSpan({ cls: "pi-agent-dots" });
+			this.trailerEl.createSpan({ text: "pi is working · Esc to stop" });
+		} else if (blocks.length === 0) {
+			this.trailerEl.addClass("pi-agent-empty");
+			this.trailerEl.createDiv({ text: `Ask about ${this.chat.notePath ? "this note" : "your vault"}.` });
+			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template. Shift+Enter adds a line." });
 		}
-		if (state.busy) this.messagesEl.createDiv({ cls: "pi-agent-working", text: "pi is working…" });
-		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+		if (atBottom || busy) el.scrollTop = el.scrollHeight;
+	}
+
+	private blockEl(block: Block): HTMLElement {
+		if (block.kind === "user") return createDiv({ cls: "pi-agent-user", text: block.text });
+		if (block.kind === "tool") {
+			const el = createDiv({ cls: `pi-agent-tool is-${block.status}` });
+			setIcon(el.createSpan("pi-agent-tool-icon"), toolIcon[block.status]);
+			const [name, ...args] = block.text.split(" ");
+			el.createSpan({ cls: "pi-agent-tool-name", text: name });
+			if (args.length > 0) el.createSpan({ cls: "pi-agent-tool-args", text: args.join(" ") });
+			return el;
+		}
+		if (block.kind === "notice") {
+			const el = createDiv("pi-agent-notice");
+			setIcon(el.createSpan("pi-agent-tool-icon"), "alert-triangle");
+			el.createSpan({ text: block.text });
+			return el;
+		}
+		const el = createDiv("pi-agent-assistant");
+		void MarkdownRenderer.render(this.app, block.text, el.createDiv("pi-agent-markdown markdown-rendered"), this.chat.notePath ?? "", this);
+		const copy = el.createEl("button", { cls: "pi-agent-copy clickable-icon", attr: { "aria-label": "Copy answer" } });
+		setIcon(copy, "copy");
+		copy.onclick = () => void navigator.clipboard.writeText(block.text).then(() => new Notice("Copied"));
+		return el;
 	}
 }
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];
 
-const toolMark = { running: "…", done: "✓", error: "✗" } as const;
+const toolIcon = { running: "loader", done: "check", error: "x" } as const;
 
 function ago(time: number): string {
 	const minutes = Math.round((Date.now() - time) / 60000);
