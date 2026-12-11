@@ -158,6 +158,14 @@ export class ChatView extends ItemView {
 		return this.chat.conversationId;
 	}
 
+	/** Puts `text` in the message box and focuses it, with the cursor at the end. */
+	prefill(text: string): void {
+		this.inputEl.value = text + this.inputEl.value;
+		this.fitInput();
+		this.inputEl.focus();
+		this.inputEl.setSelectionRange(text.length, text.length);
+	}
+
 	focusInput(): void {
 		this.inputEl?.focus();
 	}
@@ -355,7 +363,12 @@ export class ChatView extends ItemView {
 		}
 		const el = createDiv("pi-agent-assistant");
 		void MarkdownRenderer.render(this.app, block.text, el.createDiv("pi-agent-markdown markdown-rendered"), this.chat.notePath ?? "", this);
-		const copy = el.createEl("button", { cls: "pi-agent-copy clickable-icon", attr: { "aria-label": "Copy answer" } });
+		const actions = el.createDiv("pi-agent-answer-actions");
+		const insert = actions.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Insert into the note (replaces its selection)" } });
+		setIcon(insert, "text-cursor-input");
+		insert.onmousedown = (event) => event.preventDefault();
+		insert.onclick = () => this.plugin.insertIntoNote(block.text);
+		const copy = actions.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Copy answer" } });
 		setIcon(copy, "copy");
 		copy.onclick = () => void navigator.clipboard.writeText(block.text).then(() => new Notice("Copied"));
 		return el;

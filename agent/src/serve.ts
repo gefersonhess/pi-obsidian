@@ -53,6 +53,9 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 		terminalSessions: async () => ({ sessions: await runtime.terminalSessions() }),
 		importSession: async ({ path, notePath }) => ({ conversationId: await runtime.importSession(String(path), String(notePath)) }),
 		exportSession: ({ conversationId }) => runtime.exportSession(Number(conversationId)),
+		rewrite: async ({ passage, request, notePath, model }) => ({
+			text: await runtime.rewrite(String(passage), String(request), String(notePath), model as string | undefined),
+		}),
 		answer: async ({ dialogId, value }) => {
 			dialogs.answer(Number(dialogId), value);
 			return null;

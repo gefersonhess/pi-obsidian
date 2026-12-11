@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import { showDialog } from "./dialogs";
-import type { TerminalSession } from "./protocol";
 import {
+	type Editor,
+	type EditorPosition,
 	FileSystemAdapter,
 	FuzzySuggestModal,
+	MarkdownView,
 	Modal,
 	Notice,
 	Plugin,
@@ -13,6 +14,8 @@ import {
 	type App,
 } from "obsidian";
 import { AgentClient } from "./agent-client";
+import { showDialog } from "./dialogs";
+import type { TerminalSession } from "./protocol";
 import { ChoiceModal } from "./choice-modal";
 import { CHAT_VIEW, ChatView } from "./chat-view";
 import { SessionIndex, type SessionRecord } from "./session-index";
@@ -34,6 +37,8 @@ export default class PiAgentPlugin extends Plugin {
 	settings: Settings = DEFAULT_SETTINGS;
 	sessions!: SessionIndex;
 	agent!: AgentClient;
+	/** The note editor used last, which keeps its selection while the chat has focus. */
+	private editor: { editor: Editor; view: MarkdownView } | undefined;
 
 	async onload(): Promise<void> {
 		const data = ((await this.loadData()) ?? {}) as Partial<PluginData>;
@@ -57,6 +62,24 @@ export default class PiAgentPlugin extends Plugin {
 		this.addCommand({ id: "continue-in-terminal", name: "Continue this conversation in the terminal", callback: () => void this.continueInTerminal() });
 		this.addSettingTab(new PiAgentSettingTab(this.app, this));
 
+		this.addCommand({ id: "ask-selection", name: "Ask pi about the selection", editorCallback: (editor) => void this.askAbout(editor) });
+		this.addCommand({ id: "rewrite-selection", name: "Rewrite the selection with pi", editorCallback: (editor, view) => this.rewrite(editor, view.file?.path ?? "") });
+		this.registerEvent(
+			this.app.workspace.on("editor-menu", (menu, editor, view) => {
+				if (!editor.somethingSelected()) return;
+				menu.addItem((item) => item.setTitle("Ask pi about the selection").setIcon("bot").onClick(() => void this.askAbout(editor)));
+				menu.addItem((item) => item.setTitle("Rewrite with pi…").setIcon("wand").onClick(() => this.rewrite(editor, view.file?.path ?? "")));
+			}),
+		);
+		this.registerEvent(
+			this.app.workspace.on("active-leaf-change", (leaf) => {
+				if (leaf?.view instanceof MarkdownView) this.editor = { editor: leaf.view.editor, view: leaf.view };
+			}),
+		);
+		this.app.workspace.onLayoutReady(() => {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view) this.editor = { editor: view.editor, view };
+		});
 		this.registerEvent(this.app.workspace.on("file-open", (file) => this.chatViews().forEach((view) => view.showNote(file))));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.sessions.moveNote(oldPath, file.path)));
 	}
@@ -81,6 +104,57 @@ export default class PiAgentPlugin extends Plugin {
 		const leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
 		if (leaf && leaf.getRoot() === right && !right.collapsed && leaf.view.containerEl.isShown()) right.collapse();
 		else await this.openChat();
+	}
+
+	/** Opens the chat with the selection quoted in the message box, ready for a question about it. */
+	async askAbout(editor: Editor): Promise<void> {
+		const selection = editor.getSelection().trim();
+		if (!selection) {
+			new Notice("pi: select some text first.");
+			return;
+		}
+		await this.openChat();
+		this.chatViews()[0]?.prefill(`${selection.replace(/^/gm, "> ")}\n\n`);
+	}
+
+	/** Asks how to change the selection, then replaces it with pi's rewrite. */
+	rewrite(editor: Editor, notePath: string): void {
+		const passage = editor.getSelection();
+		if (!passage.trim()) {
+			new Notice("pi: select some text first.");
+			return;
+		}
+		const from = editor.getCursor("from");
+		const to = editor.getCursor("to");
+		new RewriteModal(this.app, async (request) => {
+			const working = new Notice("pi is rewriting the selection…", 0);
+			try {
+				await this.ensureAgent();
+				const text = await this.agent.rewrite(passage, request, notePath, this.settings.defaultModel);
+				if (!samePosition(editor.getCursor("from"), from) || editor.getRange(from, to) !== passage) {
+					new Notice("pi: the selection changed while pi worked, so nothing was replaced. The rewrite is on the clipboard.", 10000);
+					await navigator.clipboard.writeText(text);
+					return;
+				}
+				editor.replaceRange(text, from, to);
+				editor.setSelection(from, editor.offsetToPos(editor.posToOffset(from) + text.length));
+			} catch (error) {
+				new Notice(`pi: couldn't rewrite: ${(error as Error).message}`, 10000);
+			} finally {
+				working.hide();
+			}
+		}).open();
+	}
+
+	/** Puts `text` into the last note editor: in place of its selection, or at its cursor. */
+	insertIntoNote(text: string): void {
+		const target = this.editor;
+		if (!target || !target.view.file || !this.app.workspace.getLeavesOfType("markdown").some((leaf) => leaf.view === target.view)) {
+			new Notice("pi: open a note to insert into.");
+			return;
+		}
+		target.editor.replaceSelection(text);
+		new Notice(`pi: inserted into ${target.view.file.basename}.`);
 	}
 
 	/** Copies a pi session from the terminal into a new conversation for the chat's note, and opens it. */
@@ -214,6 +288,33 @@ class QuickPromptModal extends Modal {
 			if (event.key !== "Enter" || event.isComposing || !input.value.trim()) return;
 			event.preventDefault();
 			void this.plugin.quick(input.value.trim());
+			this.close();
+		};
+		window.setTimeout(() => input.focus());
+	}
+}
+
+function samePosition(a: EditorPosition, b: EditorPosition): boolean {
+	return a.line === b.line && a.ch === b.ch;
+}
+
+class RewriteModal extends Modal {
+	constructor(
+		app: App,
+		private readonly submit: (request: string) => void,
+	) {
+		super(app);
+	}
+
+	onOpen(): void {
+		this.modalEl.addClass("pi-agent-quick");
+		this.setTitle("Rewrite with pi");
+		this.contentEl.createDiv({ cls: "pi-agent-quick-hint", text: "pi replaces the selected text with its rewrite." });
+		const input = this.contentEl.createEl("input", { type: "text", attr: { placeholder: "e.g. make it shorter, fix the grammar, turn it into a list", "aria-label": "How to rewrite" } });
+		input.onkeydown = (event) => {
+			if (event.key !== "Enter" || event.isComposing || !input.value.trim()) return;
+			event.preventDefault();
+			this.submit(input.value.trim());
 			this.close();
 		};
 		window.setTimeout(() => input.focus());

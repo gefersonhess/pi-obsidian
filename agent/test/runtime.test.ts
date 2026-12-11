@@ -155,6 +155,22 @@ describe("AgentRuntime", () => {
 		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "do you remember?", "I remember: yes"]);
 	});
 
+	it("rewrites a passage as asked and answers with only the new text", async () => {
+		let sent = "";
+		faux.setResponses([
+			(ctx) => {
+				sent = JSON.stringify(ctx);
+				return fauxAssistantMessage("```markdown\nShip it on Friday.\n```");
+			},
+		]);
+		const runtime = await open();
+		expect(await runtime.rewrite("We will maybe try to ship it at some point on Friday.", "make it shorter", "Plan.md")).toBe("Ship it on Friday.");
+		expect(sent).toContain("make it shorter");
+		expect(sent).toContain("We will maybe try to ship it at some point on Friday.");
+		expect(sent).toContain('the note \\"Plan.md\\"');
+		expect(sent).toContain("Reply with only the rewritten passage");
+	});
+
 	it("lists models of providers that only know them after fetching their catalog", async () => {
 		let fetched = false;
 		const provider = Object.assign(Object.create(faux.provider), {
