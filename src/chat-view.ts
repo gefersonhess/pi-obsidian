@@ -15,6 +15,8 @@ export class ChatView extends ItemView {
 	private messagesEl!: HTMLElement;
 	private trailerEl!: HTMLElement;
 	private rendered: { key: string; el: HTMLElement }[] = [];
+	private openTools = new Set<number>();
+	private shownConversation: number | undefined;
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
@@ -285,12 +287,16 @@ export class ChatView extends ItemView {
 
 	private renderMessages(blocks: Block[], busy: boolean): void {
 		const el = this.messagesEl;
+		if (this.shownConversation !== this.chat.conversationId) {
+			this.shownConversation = this.chat.conversationId;
+			this.openTools.clear();
+		}
 		const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 		blocks.forEach((block, index) => {
 			const key = JSON.stringify(block);
 			const old = this.rendered[index];
 			if (old?.key === key) return;
-			const fresh = this.blockEl(block);
+			const fresh = this.blockEl(block, index);
 			if (old) old.el.replaceWith(fresh);
 			else el.insertBefore(fresh, this.trailerEl);
 			this.rendered[index] = { key, el: fresh };
@@ -311,14 +317,21 @@ export class ChatView extends ItemView {
 		if (atBottom || busy) el.scrollTop = el.scrollHeight;
 	}
 
-	private blockEl(block: Block): HTMLElement {
+	private blockEl(block: Block, index: number): HTMLElement {
 		if (block.kind === "user") return createDiv({ cls: "pi-agent-user", text: block.text });
 		if (block.kind === "tool") {
-			const el = createDiv({ cls: `pi-agent-tool is-${block.status}` });
-			setIcon(el.createSpan("pi-agent-tool-icon"), toolIcon[block.status]);
+			const el = createEl("details", { cls: `pi-agent-tool is-${block.status}` });
+			el.open = this.openTools.has(index);
+			el.ontoggle = () => (el.open ? this.openTools.add(index) : this.openTools.delete(index));
+			const summary = el.createEl("summary", { attr: { "aria-label": "Show the call's arguments and output" } });
+			setIcon(summary.createSpan("pi-agent-tool-icon"), toolIcon[block.status]);
 			const [name, ...args] = block.text.split(" ");
-			el.createSpan({ cls: "pi-agent-tool-name", text: name });
-			if (args.length > 0) el.createSpan({ cls: "pi-agent-tool-args", text: args.join(" ") });
+			summary.createSpan({ cls: "pi-agent-tool-name", text: name });
+			if (args.length > 0) summary.createSpan({ cls: "pi-agent-tool-args", text: args.join(" ") });
+			el.createDiv({ cls: "pi-agent-tool-label", text: "Arguments" });
+			el.createEl("pre", { text: block.args });
+			el.createDiv({ cls: "pi-agent-tool-label", text: block.status === "running" ? "Running…" : "Output" });
+			if (block.output) el.createEl("pre", { text: block.output });
 			return el;
 		}
 		if (block.kind === "notice") {
