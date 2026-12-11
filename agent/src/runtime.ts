@@ -70,6 +70,11 @@ export class AgentRuntime {
 		return new AgentRuntime(options, main);
 	}
 
+	/** Calls `listener` with the error if the conversations database fails, after which nothing here works. */
+	onFailure(listener: (error: unknown) => void): void {
+		void this.main.harness.closed.then((end) => end.kind === "failed" && listener(end.error));
+	}
+
 	/** Opens the conversation with `id`, or a new one when it is absent or unknown, tied to `notePath`. */
 	async conversation(id: number | undefined, notePath: string): Promise<number> {
 		const instructions = noteInstructions(this.options.vault, notePath);

@@ -87,6 +87,10 @@ export class AgentClient {
 				reject(error);
 			});
 		});
+		const watched = [...this.stateListeners.keys()];
+		void this.ready
+			.then(() => Promise.all(watched.map((conversationId) => host.request({ type: "watch", conversationId }))))
+			.catch(() => undefined);
 		return this.ready;
 	}
 

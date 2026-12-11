@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChatState } from "../../src/protocol";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { Storage } from "@earendil-works/pi-durable";
 import { AgentRuntime, type AttachExtensions, type InputResult } from "../src/runtime";
 
 let vault: string;
@@ -23,14 +25,14 @@ afterEach(async () => {
 	await rm(vault, { recursive: true, force: true });
 });
 
-async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider } = {}): Promise<AgentRuntime> {
+async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider; storage?: Storage } = {}): Promise<AgentRuntime> {
 	const sessionDir = join(vault, ".pi-sessions");
 	const models = createModels();
 	models.setProvider(options.provider ?? faux.provider);
 	const model = faux.getModel();
 	const runtime = await AgentRuntime.open({
 		vault,
-		storage: await openNodeSqliteStorage(options.db ?? join(vault, "pi.sqlite")),
+		storage: options.storage ?? (await openNodeSqliteStorage(options.db ?? join(vault, "pi.sqlite"))),
 		models,
 		model: { provider: model.provider, modelId: model.id },
 		attach: options.attach,
@@ -260,5 +262,17 @@ describe("AgentRuntime", () => {
 
 		expect(seen).toHaveLength(1);
 		expect(seen[0]).toContain("rewritten");
+	});
+
+	it("reports when its conversations database fails", async () => {
+		const storage = new MemoryStorage();
+		const runtime = await open({ storage });
+		const failures: unknown[] = [];
+		runtime.onFailure((error) => failures.push(error));
+		storage.commit = () => Promise.reject(new Error("disk gone"));
+
+		await expect(runtime.conversation(undefined, "a.md")).rejects.toThrow();
+
+		await expect.poll(() => failures.map((error) => (error as Error).message)).toEqual(["disk gone"]);
 	});
 });
