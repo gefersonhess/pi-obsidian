@@ -8,7 +8,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { prepareExtensions, startExtensionHost } from "@elflodge/pi-durable-extension-adapter";
 import { loadPiResources } from "./pi-resources";
 import { AgentRuntime } from "./runtime";
-import { serve } from "./serve";
+import { Dialogs, serve } from "./serve";
 
 const log = (message: string) => process.stderr.write(`${new Date().toISOString()} ${message}\n`);
 
@@ -43,7 +43,12 @@ async function main(): Promise<void> {
 		vault,
 		models,
 	);
-	const extensionHost = startExtensionHost({ prepared, onError: (error, id) => log(`extension error in ${id}: ${String(error)}`) });
+	const dialogs = new Dialogs();
+	const extensionHost = startExtensionHost({
+		prepared,
+		onError: (error, id) => log(`extension error in ${id}: ${String(error)}`),
+		ui: dialogs.ask,
+	} as Parameters<typeof startExtensionHost>[0]);
 
 	const runtime = await AgentRuntime.open({
 		vault,
@@ -73,7 +78,7 @@ async function main(): Promise<void> {
 	);
 	log(`ready with ${prepared.extensions.length} extensions`);
 
-	await serve(runtime, process.stdin, process.stdout);
+	await serve(runtime, process.stdin, process.stdout, dialogs);
 	await runtime.close();
 	await extensionHost.close();
 	log("stopped");

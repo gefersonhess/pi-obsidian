@@ -3,9 +3,30 @@ import type { AgentRuntime } from "./runtime";
 
 type Request = { id: string; type: string; [key: string]: unknown };
 
-export function serve(runtime: AgentRuntime, input: Readable, output: Writable): Promise<void> {
+/** Dialogs that extensions open, such as ctx.ui.confirm, which the app shows and answers. */
+export class Dialogs {
+	send: ((record: object) => void) | undefined;
+	private readonly open = new Map<number, (value: unknown) => void>();
+	private nextId = 0;
+
+	ask = (conversationId: number, method: string, args: unknown[]): Promise<unknown> => {
+		if (!this.send) return Promise.resolve(undefined);
+		const dialogId = ++this.nextId;
+		this.send({ type: "dialog", dialogId, conversationId, method, args });
+		if (method === "notify") return Promise.resolve(undefined);
+		return new Promise((resolve) => this.open.set(dialogId, resolve));
+	};
+
+	answer(dialogId: number, value: unknown): void {
+		this.open.get(dialogId)?.(value);
+		this.open.delete(dialogId);
+	}
+}
+
+export function serve(runtime: AgentRuntime, input: Readable, output: Writable, dialogs = new Dialogs()): Promise<void> {
 	const watches = new Map<number, () => Promise<void>>();
 	const send = (record: object) => output.write(`${JSON.stringify(record)}\n`);
+	dialogs.send = send;
 
 	const handlers: Record<string, (request: Request) => Promise<unknown>> = {
 		conversation: async ({ conversationId, notePath }) => ({
@@ -29,6 +50,10 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable):
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
 		configure: ({ conversationId, model, thinkingLevel }) =>
 			runtime.configure(Number(conversationId), { model: model as string | undefined, thinkingLevel: thinkingLevel as string | undefined }),
+		answer: async ({ dialogId, value }) => {
+			dialogs.answer(Number(dialogId), value);
+			return null;
+		},
 		quick: async ({ text, notePath, model }) => ({
 			answer: await runtime.quick(String(text), notePath as string | undefined, model as string | undefined),
 		}),

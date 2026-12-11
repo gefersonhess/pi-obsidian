@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, DialogRequest, SettingsChange } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
 
 declare const AGENT_FILES: Record<string, string>;
@@ -14,6 +14,8 @@ export interface AgentClientOptions {
 	dataDir: string;
 	vault: string;
 	log: (message: string) => void;
+	/** Shows a dialog an extension opened and resolves with the answer. */
+	dialog?: (request: DialogRequest) => Promise<unknown>;
 }
 
 export interface ReadyInfo {
@@ -71,6 +73,7 @@ export class AgentClient {
 			host.onRecord((record) => {
 				if (record.type === "ready") resolve(record as unknown as ReadyInfo);
 				else if (record.type === "state") this.emit(record);
+				else if (record.type === "dialog") void this.answer(record as unknown as DialogRequest);
 			});
 			void host.closed().then((error) => {
 				this.options.log(error.message);
@@ -126,6 +129,11 @@ export class AgentClient {
 
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings> {
 		return this.request({ type: "configure", conversationId, ...change });
+	}
+
+	private async answer(request: DialogRequest): Promise<void> {
+		const value = await (this.options.dialog?.(request) ?? Promise.resolve(undefined)).catch(() => undefined);
+		if (request.method !== "notify") await this.host?.request({ type: "answer", dialogId: request.dialogId, value }).catch(() => undefined);
 	}
 
 	private async request<T>(command: HostRecord): Promise<T> {
