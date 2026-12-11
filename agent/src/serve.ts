@@ -50,6 +50,9 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
 		configure: ({ conversationId, model, thinkingLevel }) =>
 			runtime.configure(Number(conversationId), { model: model as string | undefined, thinkingLevel: thinkingLevel as string | undefined }),
+		terminalSessions: async () => ({ sessions: await runtime.terminalSessions() }),
+		importSession: async ({ path, notePath }) => ({ conversationId: await runtime.importSession(String(path), String(notePath)) }),
+		exportSession: ({ conversationId }) => runtime.exportSession(Number(conversationId)),
 		answer: async ({ dialogId, value }) => {
 			dialogs.answer(Number(dialogId), value);
 			return null;

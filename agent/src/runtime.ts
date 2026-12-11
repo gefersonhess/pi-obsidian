@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+	AssistantEntry,
 	createRegistry,
 	Harness,
 	MemoryStorage,
@@ -9,11 +10,14 @@ import {
 	type ModelRef,
 	type Registry,
 	type Storage,
+	ToolResultEntry,
+	UserEntry,
 } from "@earendil-works/pi-durable";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import type { ChatState, ConversationSettings, SettingsChange } from "../../src/protocol";
+import type { ChatState, ConversationSettings, SettingsChange, TerminalSession } from "../../src/protocol";
 import { chatState, lastAnswer } from "./blocks";
 
 const context = BACKGROUND_CONTEXT;
@@ -43,6 +47,8 @@ export interface RuntimeOptions {
 	attach?: AttachExtensions;
 	extensions?: Extension[];
 	expand?: (text: string) => string;
+	/** Where pi keeps its sessions; pi's default when absent. */
+	sessionDir?: string;
 }
 
 interface Workspace {
@@ -95,6 +101,45 @@ export class AgentRuntime {
 		const extensions = await this.extensions(this.main, conversation);
 		const content = await this.input(extensions, text);
 		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
+	}
+
+	/** pi sessions started in the vault, as from pi in the terminal, newest first. */
+	async terminalSessions(): Promise<TerminalSession[]> {
+		const sessions = await SessionManager.list(this.options.vault, this.options.sessionDir);
+		return sessions
+			.sort((a, b) => b.modified.getTime() - a.modified.getTime())
+			.map((session) => ({
+				path: session.path,
+				id: session.id,
+				title: session.name ?? session.firstMessage.slice(0, 80),
+				modified: session.modified.getTime(),
+				messageCount: session.messageCount,
+			}));
+	}
+
+	/** Copies the pi session at `path` into a new conversation for `notePath`, to continue it here. */
+	async importSession(path: string, notePath: string): Promise<number> {
+		const { messages } = SessionManager.open(path, this.options.sessionDir).buildSessionContext();
+		const id = await this.conversation(undefined, notePath);
+		const conversationId = id as ConversationId;
+		await (await this.get(id)).commit(async (tx) => {
+			for (const message of messages) {
+				if (message.role === "user") await tx.appendEntry(UserEntry, conversationId, { model: [message] });
+				if (message.role === "assistant") await tx.appendEntry(AssistantEntry, conversationId, { model: [message] });
+				if (message.role === "toolResult") await tx.appendEntry(ToolResultEntry, conversationId, { model: [message], data: { diagnostics: [] } });
+			}
+		}, context);
+		return id;
+	}
+
+	/** Copies conversation `id` into a new pi session in the vault, which `pi --session <id>` continues in the terminal. */
+	async exportSession(id: number): Promise<{ path: string; sessionId: string }> {
+		const { messages } = await (await this.get(id)).context(context);
+		const session = SessionManager.create(this.options.vault, this.options.sessionDir);
+		for (const message of messages) {
+			if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") session.appendMessage(message);
+		}
+		return { path: session.getSessionFile()!, sessionId: session.getSessionId() };
 	}
 
 	/** The models the user is logged in to, as `provider/model`. */

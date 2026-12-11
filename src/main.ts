@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { showDialog } from "./dialogs";
+import type { TerminalSession } from "./protocol";
 import {
 	FileSystemAdapter,
 	FuzzySuggestModal,
@@ -52,6 +53,8 @@ export default class PiAgentPlugin extends Plugin {
 		});
 		this.addCommand({ id: "browse-conversations", name: "Browse all conversations", callback: () => this.browseConversations() });
 		this.addCommand({ id: "restart-agent", name: "Restart the agent", callback: () => void this.restartAgent() });
+		this.addCommand({ id: "open-terminal-session", name: "Open a pi terminal session in the chat", callback: () => void this.openTerminalSession() });
+		this.addCommand({ id: "continue-in-terminal", name: "Continue this conversation in the terminal", callback: () => void this.continueInTerminal() });
 		this.addSettingTab(new PiAgentSettingTab(this.app, this));
 
 		this.registerEvent(this.app.workspace.on("file-open", (file) => this.chatViews().forEach((view) => view.showNote(file))));
@@ -78,6 +81,50 @@ export default class PiAgentPlugin extends Plugin {
 		const leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
 		if (leaf && leaf.getRoot() === right && !right.collapsed && leaf.view.containerEl.isShown()) right.collapse();
 		else await this.openChat();
+	}
+
+	/** Copies a pi session from the terminal into a new conversation for the chat's note, and opens it. */
+	async openTerminalSession(): Promise<void> {
+		try {
+			await this.ensureAgent();
+			const sessions = await this.agent.terminalSessions();
+			if (sessions.length === 0) {
+				new Notice("pi: no pi sessions in this vault yet. Run pi in the vault folder to start one.");
+				return;
+			}
+			new TerminalSessionModal(this.app, sessions, async (session) => {
+				try {
+					await this.openChat();
+					const notePath = this.chatViews()[0]?.notePath ?? "";
+					const id = await this.agent.importSession(session.path, notePath);
+					const record = this.sessions.add(id, notePath);
+					this.sessions.recordPrompt(id, session.title);
+					await this.chatViews()[0]?.openConversation(record);
+				} catch (error) {
+					new Notice(`pi: couldn't open that session: ${(error as Error).message}`);
+				}
+			}).open();
+		} catch (error) {
+			new Notice(`pi: couldn't list terminal sessions: ${(error as Error).message}`);
+		}
+	}
+
+	/** Copies the open conversation into a pi session and puts the command that resumes it on the clipboard. */
+	async continueInTerminal(): Promise<void> {
+		const id = this.chatViews()[0]?.conversationId;
+		if (id === undefined) {
+			new Notice("pi: open a conversation in the chat first.");
+			return;
+		}
+		try {
+			const { sessionId } = await this.agent.exportSession(id);
+			const vault = (this.app.vault.adapter as FileSystemAdapter).getBasePath();
+			const command = `cd ${JSON.stringify(vault)} && pi --session ${sessionId}`;
+			await navigator.clipboard.writeText(command);
+			new Notice(`pi: copied the command that continues this conversation in the terminal:\n${command}`, 10000);
+		} catch (error) {
+			new Notice(`pi: couldn't hand the conversation to the terminal: ${(error as Error).message}`);
+		}
 	}
 
 	browseConversations(): void {
@@ -170,6 +217,29 @@ class QuickPromptModal extends Modal {
 			this.close();
 		};
 		window.setTimeout(() => input.focus());
+	}
+}
+
+class TerminalSessionModal extends FuzzySuggestModal<TerminalSession> {
+	constructor(
+		app: App,
+		private readonly sessions: TerminalSession[],
+		private readonly choose: (session: TerminalSession) => Promise<void>,
+	) {
+		super(app);
+		this.setPlaceholder("Search pi sessions from the terminal…");
+	}
+
+	getItems(): TerminalSession[] {
+		return this.sessions;
+	}
+
+	getItemText(session: TerminalSession): string {
+		return `${session.title || "(empty)"} — ${new Date(session.modified).toLocaleString()} · ${session.messageCount} messages`;
+	}
+
+	onChooseItem(session: TerminalSession): void {
+		void this.choose(session);
 	}
 }
 

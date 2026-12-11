@@ -57,6 +57,7 @@ async function main(): Promise<void> {
 		model,
 		extensions: [resources.extension],
 		expand: resources.expand,
+		sessionDir: settings.getSessionDir(),
 		attach: async ({ harness, conversation, registry, cwd }) => {
 			const attached = await extensionHost.attach(
 				{ harness, conversation, registry, models, cwd, env: new NodeExecutionEnv({ cwd }) },
