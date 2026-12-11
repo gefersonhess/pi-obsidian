@@ -9,6 +9,7 @@ import { prepareExtensions, startExtensionHost } from "@elflodge/pi-durable-exte
 import { loadPiResources } from "./pi-resources";
 import { AgentRuntime } from "./runtime";
 import { Dialogs, serve } from "./serve";
+import { claimDataDir } from "./single-host";
 
 const log = (message: string) => process.stderr.write(`${new Date().toISOString()} ${message}\n`);
 
@@ -16,6 +17,7 @@ async function main(): Promise<void> {
 	const [vault, dataDir] = process.argv.slice(2);
 	if (!vault || !dataDir) throw new Error("usage: host.js <vault> <data dir>");
 	await mkdir(dataDir, { recursive: true });
+	await claimDataDir(dataDir, log);
 
 	const agentDir = getAgentDir();
 	const settings = SettingsManager.create(vault, agentDir);
@@ -66,6 +68,10 @@ async function main(): Promise<void> {
 			for (const error of attached.errors) log(`extension ${error.source} not loaded: ${error.message}`);
 			return attached;
 		},
+	});
+	runtime.onFailure((error) => {
+		log(`conversations database failed, exiting so the plugin starts a fresh helper: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+		process.exit(1);
 	});
 
 	process.stdout.write(

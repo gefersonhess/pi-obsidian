@@ -208,3 +208,15 @@ it("shows a pi plugin's confirm dialog and gives the plugin the answer", async (
 	expect(chat.state.blocks).toContainEqual(expect.objectContaining({ kind: "tool", status: "done", output: "user said true" }));
 	await chat.dispose();
 }, 60_000);
+
+it("keeps a chat working after another helper took over its data", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Projects/A.md");
+	await settle(chat, "answer to: follow up");
+
+	await client().conversation(undefined, "Other.md");
+	await chat.send("still there?").catch(() => chat.send("still there?"));
+
+	expect(texts(await settle(chat, "answer to: still there?")).slice(-2)).toEqual(["still there?", "answer to: still there?"]);
+	await chat.dispose();
+}, 60_000);
