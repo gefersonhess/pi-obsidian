@@ -9,6 +9,10 @@ const HOST = join(__dirname, "..", "host.js");
 
 const EXTENSION = `
 export default function (pi) {
+	pi.registerCommand("greet", {
+		description: "Says hello",
+		handler: async (args, ctx) => ctx.ui.notify("hello " + args, "info"),
+	});
 	pi.registerTool({
 		name: "tidy_inbox",
 		label: "Tidy",
@@ -28,6 +32,7 @@ export default function (pi) {
 
 let pi: FakePi;
 let host: HostProcess;
+let ready: HostRecord;
 const records: HostRecord[] = [];
 
 beforeAll(async () => {
@@ -41,7 +46,10 @@ beforeAll(async () => {
 	await new Promise<void>((resolve, reject) => {
 		host.onRecord((record) => {
 			records.push(record);
-			if (record.type === "ready") resolve();
+			if (record.type === "ready") {
+				ready = record;
+				resolve();
+			}
 		});
 		void host.closed().then(reject);
 	});
@@ -73,4 +81,13 @@ it("shows an extension's dialogs to the app and hands the answers back to it", a
 		[conversationId, "input", ["Tag them with", "#tidied", null]],
 	]);
 	expect(JSON.stringify(pi.requests.at(-1))).toContain("Projects / true / #done");
+}, 60_000);
+
+it("lists pi plugins' slash commands and runs one in the conversation instead of prompting the model", async () => {
+	expect(ready.commands).toEqual([{ name: "greet", description: "Says hello" }]);
+	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Greet.md" });
+	const before = pi.requests.length;
+	await host.request({ type: "prompt", conversationId, text: "/greet Ana Lu" });
+	await expect.poll(() => records.some((r) => r.type === "dialog" && r.method === "notify" && JSON.stringify(r.args) === '["hello Ana Lu","info"]'), { timeout: 30_000 }).toBe(true);
+	expect(pi.requests.length).toBe(before);
 }, 60_000);

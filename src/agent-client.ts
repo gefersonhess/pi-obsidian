@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import type { ChatState, ConversationSettings, DialogRequest, SettingsChange } from "./protocol";
@@ -23,6 +23,8 @@ export interface ReadyInfo {
 	extensions: string[];
 	failures: { source: string; message: string }[];
 	resources: { contextFiles: string[]; skills: string[]; prompts: string[] };
+	/** Slash commands that pi plugins add, such as /gateway. */
+	commands?: { name: string; description: string }[];
 }
 
 export class AgentClient {
@@ -36,13 +38,18 @@ export class AgentClient {
 	prepare(files: Record<string, string> = AGENT_FILES): boolean {
 		const dir = this.options.agentDir;
 		mkdirSync(dir, { recursive: true });
-		const manifest = join(dir, "package.json");
-		const dependenciesChanged = !existsSync(manifest) || readFileSync(manifest, "utf8") !== files["package.json"];
-		for (const [name, content] of Object.entries(files)) {
+		const changed = (name: string) => {
 			const path = join(dir, name);
-			if (!existsSync(path) || readFileSync(path, "utf8") !== content) writeFileSync(path, content);
+			return !existsSync(path) || readFileSync(path, "utf8") !== files[name];
+		};
+		const dependenciesChanged = changed("package.json");
+		// The patch edits the adapter where npm installed it, so a new patch needs an unpatched copy.
+		const patchChanged = "patch-adapter.mjs" in files && changed("patch-adapter.mjs");
+		for (const [name, content] of Object.entries(files)) {
+			if (changed(name)) writeFileSync(join(dir, name), content);
 		}
-		return dependenciesChanged || !existsSync(join(dir, "node_modules"));
+		if (patchChanged) rmSync(join(dir, "node_modules", "@elflodge", "pi-durable-extension-adapter"), { recursive: true, force: true });
+		return dependenciesChanged || patchChanged || !existsSync(join(dir, "node_modules"));
 	}
 
 	install(): Promise<void> {
