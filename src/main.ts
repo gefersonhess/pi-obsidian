@@ -24,6 +24,8 @@ interface Settings {
 	nodePath: string;
 	/** `provider/model` for new conversations and quick prompts; unset follows pi's default. */
 	defaultModel?: string;
+	/** Where the chat opens: the right sidebar, or a split below the note (handy on tall screens). */
+	chatPlacement: "sidebar" | "bottom";
 }
 
 interface PluginData {
@@ -31,7 +33,7 @@ interface PluginData {
 	sessions: SessionRecord[];
 }
 
-const DEFAULT_SETTINGS: Settings = { nodePath: "node" };
+const DEFAULT_SETTINGS: Settings = { nodePath: "node", chatPlacement: "sidebar" };
 
 export default class PiAgentPlugin extends Plugin {
 	settings: Settings = DEFAULT_SETTINGS;
@@ -97,7 +99,10 @@ export default class PiAgentPlugin extends Plugin {
 		await this.ensureAgent();
 		let leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
 		if (!leaf) {
-			leaf = this.app.workspace.getRightLeaf(false)!;
+			leaf =
+				this.settings.chatPlacement === "bottom"
+					? this.app.workspace.getLeaf("split", "horizontal")
+					: this.app.workspace.getRightLeaf(false)!;
 			await leaf.setViewState({ type: CHAT_VIEW, active: true });
 		}
 		await this.app.workspace.revealLeaf(leaf);
@@ -107,7 +112,8 @@ export default class PiAgentPlugin extends Plugin {
 	async toggleChat(): Promise<void> {
 		const right = this.app.workspace.rightSplit;
 		const leaf = this.app.workspace.getLeavesOfType(CHAT_VIEW)[0];
-		if (leaf && leaf.getRoot() === right && !right.collapsed && leaf.view.containerEl.isShown()) right.collapse();
+		if (leaf && leaf.getRoot() === this.app.workspace.rootSplit) leaf.detach();
+		else if (leaf && leaf.getRoot() === right && !right.collapsed && leaf.view.containerEl.isShown()) right.collapse();
 		else await this.openChat();
 	}
 
@@ -402,6 +408,20 @@ class PiAgentSettingTab extends PluginSettingTab {
 				}),
 			)
 			.addButton((button) => button.setButtonText("Use pi's default").onClick(() => void this.setDefaultModel(undefined)));
+		new Setting(this.containerEl)
+			.setName("Open chat in")
+			.setDesc("Below the note suits tall screens. Changing it closes the open chat; reopen it to see the new place.")
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("sidebar", "Right sidebar")
+					.addOption("bottom", "Below the note")
+					.setValue(this.plugin.settings.chatPlacement)
+					.onChange(async (value) => {
+						this.plugin.settings.chatPlacement = value as Settings["chatPlacement"];
+						await this.plugin.persist();
+						this.app.workspace.detachLeavesOfType(CHAT_VIEW);
+					}),
+			);
 		new Setting(this.containerEl)
 			.setName("Restart the agent")
 			.setDesc("Picks up changes to your pi config, logins and plugins.")
