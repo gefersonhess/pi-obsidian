@@ -52,6 +52,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   chat, or collapses the right sidebar when the chat is already showing.
 - **Tall screens**: set *Open chat in* to *Below the note* and the chat opens in a split under the
   note instead of the right sidebar; *Toggle chat sidebar* then closes and reopens that split.
+- **Workflow mode**: with the pi-modes extension, the status line under the message box shows the
+  conversation's mode (ask, plan, build…) once you switch it with `/ask`, `/build` and the like.
 - **Switch conversations**: the dropdown under the title lists the note's conversations; *+* starts a
   new one. *Browse all conversations* searches every note's conversations.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a

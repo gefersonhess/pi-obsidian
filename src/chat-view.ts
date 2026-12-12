@@ -168,7 +168,8 @@ export class ChatView extends ItemView {
 	}
 
 	focusInput(): void {
-		this.inputEl?.focus();
+		// Obsidian moves focus to the leaf after revealLeaf settles, so focus on the next frame.
+		window.requestAnimationFrame(() => this.inputEl?.focus());
 	}
 
 	private async send(): Promise<void> {
@@ -335,6 +336,11 @@ export class ChatView extends ItemView {
 			attr: { title: "Click to change thinking level" },
 		});
 		thinkingEl.onclick = (event) => this.pickThinking(event);
+		const mode = this.chat.state.mode;
+		if (mode) {
+			this.statusEl.createSpan({ text: " · " });
+			this.statusEl.createSpan({ cls: `pi-agent-mode pi-agent-mode-${mode}`, text: mode, attr: { title: `pi-modes: ${mode} mode. Switch with /ask, /plan, /build and the like.` } });
+		}
 	}
 
 	private async pickModel(): Promise<void> {

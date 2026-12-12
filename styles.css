@@ -48,6 +48,10 @@
 .pi-agent-status { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-status-link { cursor: pointer; }
 .pi-agent-status-link:hover { color: var(--text-normal); text-decoration: underline; }
+.pi-agent-mode { text-transform: uppercase; font-weight: var(--font-semibold); }
+.pi-agent-mode-build, .pi-agent-mode-none { color: var(--color-green); }
+.pi-agent-mode-plan { color: var(--text-accent); }
+.pi-agent-mode-brainstorm { color: var(--color-yellow); }
 .pi-agent-quick input { width: 100%; font-size: var(--font-ui-medium); }
 .pi-agent-quick-hint { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: 8px; }
 .pi-agent-dialog-input, .pi-agent-dialog-editor { width: 100%; }
