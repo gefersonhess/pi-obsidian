@@ -7,6 +7,8 @@ export type Block =
 export interface ChatState {
 	blocks: Block[];
 	busy: boolean;
+	/** The pi-modes workflow mode, such as `build`; absent when the extension isn't installed. */
+	mode?: string;
 }
 
 /** A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. */

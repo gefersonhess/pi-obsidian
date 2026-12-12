@@ -18,7 +18,7 @@ interface Message {
 }
 
 interface ViewLike {
-	readonly entries: readonly { readonly kind: string; readonly model?: readonly unknown[] }[];
+	readonly entries: readonly { readonly kind: string; readonly model?: readonly unknown[]; readonly data?: unknown }[];
 	readonly docs: Readonly<Record<string, unknown>>;
 }
 
@@ -30,10 +30,13 @@ interface Live {
 
 const ARG_PREVIEW = 80;
 const OUTPUT_LIMIT = 4000;
+/** The entry pi-modes appends on every mode switch; the extension adapter prefixes it with `piext.`. */
+const MODE_ENTRY = "piext.pi-mode";
 
 export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
+	const mode = modeOf(view);
 	const messages = view.entries.flatMap((entry) => (entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[])));
 
 	const blocks: Block[] = [];
@@ -58,7 +61,17 @@ export function chatState(view: ViewLike): ChatState {
 		const { reason, detail } = live.runFailure;
 		blocks.push({ kind: "notice", text: detail ? `${reason}: ${detail}` : reason });
 	}
-	return { blocks, busy };
+	return { blocks, busy, ...(mode && { mode }) };
+}
+
+/** The workflow mode the pi-modes extension last recorded, such as `build`. */
+function modeOf(view: ViewLike): string | undefined {
+	for (let i = view.entries.length - 1; i >= 0; i--) {
+		const entry = view.entries[i]!;
+		const mode = (entry.data as { mode?: unknown } | undefined)?.mode;
+		if (entry.kind === MODE_ENTRY && typeof mode === "string") return mode;
+	}
+	return undefined;
 }
 
 export function lastAnswer(view: ViewLike): string {
