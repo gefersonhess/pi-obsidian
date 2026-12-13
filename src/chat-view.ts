@@ -111,6 +111,7 @@ export class ChatView extends ItemView {
 		this.sendEl = footer.createEl("button", { cls: "mod-cta pi-agent-send" });
 		this.sendEl.onclick = () => void (this.chat.state.busy ? this.chat.stop() : this.send());
 
+		this.register(this.plugin.agent.onStatus((id) => id === this.chat.conversationId && this.render()));
 		this.render();
 		const note = this.app.workspace.getActiveFile();
 		void this.chat.showNote(note?.extension === "md" ? note.path : "").catch((error: Error) => new Notice(`pi: ${error.message}`));
@@ -149,6 +150,11 @@ export class ChatView extends ItemView {
 
 	openConversation(record: SessionRecord): Promise<void> {
 		return this.chat.open(record);
+	}
+
+	/** Moves off conversation `id` after it was deleted. */
+	forget(id: number): Promise<void> {
+		return this.chat.forget(id);
 	}
 
 	get notePath(): string {
@@ -294,9 +300,9 @@ export class ChatView extends ItemView {
 			);
 			menu.addItem((item) =>
 				item
-					.setTitle("Delete conversation")
+					.setTitle("Delete conversation…")
 					.setIcon("trash")
-					.onClick(() => void this.chat.deleteCurrent()),
+					.onClick(() => void this.plugin.deleteConversation(current)),
 			);
 		}
 		menu.addItem((item) => item.setTitle("Browse all conversations…").setIcon("search").onClick(() => this.plugin.browseConversations()));
@@ -336,11 +342,33 @@ export class ChatView extends ItemView {
 			attr: { title: "Click to change thinking level" },
 		});
 		thinkingEl.onclick = (event) => this.pickThinking(event);
-		const mode = this.chat.state.mode;
-		if (mode) {
-			this.statusEl.createSpan({ text: " · " });
-			this.statusEl.createSpan({ cls: `pi-agent-mode pi-agent-mode-${mode}`, text: mode, attr: { title: `pi-modes: ${mode} mode. Switch with /ask, /plan, /build and the like.` } });
+		const mode = this.plugin.agent.status(this.chat.conversationId).get("mode") ?? this.chat.state.mode;
+		if (mode === undefined && this.modes().length === 0) return;
+		this.statusEl.createSpan({ text: " · " });
+		const modeEl = this.statusEl.createSpan({
+			cls: `pi-agent-status-link pi-agent-mode${mode ? ` pi-agent-mode-${mode}` : ""}`,
+			text: mode ? `${mode} mode` : "mode",
+			attr: { title: "Click to switch workflow mode" },
+		});
+		modeEl.onclick = (event) => this.pickMode(event, mode);
+	}
+
+	/** Workflow modes from pi-modes, read from its slash commands ("Switch to build mode"). */
+	private modes(): string[] {
+		return (this.ready?.commands ?? []).filter((command) => /^Switch to \S+ mode$/.test(command.description)).map((command) => command.name);
+	}
+
+	private pickMode(event: MouseEvent, current: string | undefined): void {
+		const menu = new Menu();
+		for (const mode of this.modes()) {
+			menu.addItem((item) =>
+				item
+					.setTitle(mode)
+					.setChecked(mode === current)
+					.onClick(() => void this.chat.send(`/${mode}`).catch((error: Error) => new Notice(`pi: ${error.message}`))),
+			);
 		}
+		menu.showAtMouseEvent(event);
 	}
 
 	private async pickModel(): Promise<void> {

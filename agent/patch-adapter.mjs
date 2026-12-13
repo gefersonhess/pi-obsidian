@@ -1,12 +1,14 @@
 // Lets extensions in the adapter's worker open dialogs (ctx.ui.select, confirm, input, editor and
-// notify): the worker asks the host, which hands them to the app's `ui` option of startExtensionHost.
+// notify) and set status-line text (ctx.ui.setStatus): the worker asks the host, which hands them to the app's `ui` option of startExtensionHost.
 // Also lets the app run a conversation's extension slash commands: attach() returns command().
+// Also gives bundled extensions __dirname and __filename, as Pi's loader does, pointing at their
+// source, so one such as pi-modes still finds the files beside it once bundled as ESM.
 // Written against @elflodge/pi-durable-extension-adapter 0.11.0; fails loudly if that changes.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MARKER = "/* pi-obsidian: dialogs, commands */";
+const MARKER = "/* pi-obsidian: dialogs, commands, status, dirname */";
 const dist = dirname(fileURLToPath(import.meta.resolve("@elflodge/pi-durable-extension-adapter")));
 
 function patch(file, edits) {
@@ -53,6 +55,7 @@ patch("host-worker.mjs", [
 		input: (title, placeholder, opts) => host.ui(key, "input", [title, placeholder, plain(opts)]),
 		editor: (title, prefill) => host.ui(key, "editor", [title, prefill]),
 		notify: (message, type) => void host.ui(key, "notify", [message, type]).catch(() => {}),
+		setStatus: (name, text) => void host.ui(key, "status", [name, typeof text === "string" ? text : null]).catch(() => {}),
 	};
 }
 const functions = {`,
@@ -75,5 +78,23 @@ patch("runtime.mjs", [
 	[
 		`runner.setUIContext(void 0, "print");`,
 		`runner.setUIContext(void 0, "print");\n\tif (bridge.ui) runner.setUIContext({ ...runner.getUIContext(), ...bridge.ui }, "rpc");`,
+	],
+]);
+
+patch("prepare-process.mjs", [
+	["\t\tplugins: [hostPackages(), externalAddons(addons)],", "\t\tplugins: [hostPackages(), externalAddons(addons), sourceDirname()],"],
+	[
+		"function hostPackages() {",
+		`/** Defines __dirname and __filename in modules that use them, as their source paths: ESM has neither. */
+function sourceDirname() {
+	return {
+		name: "pi-obsidian-source-dirname",
+		transform(code, id) {
+			if (!/\\b__(dirname|filename)\\b/.test(code) || !path.isAbsolute(id) || id.includes(\`\${path.sep}node_modules\${path.sep}\`)) return null;
+			return \`var __filename = \${JSON.stringify(id)}, __dirname = \${JSON.stringify(path.dirname(id))};\\n\${code}\`;
+		},
+	};
+}
+function hostPackages() {`,
 	],
 ]);

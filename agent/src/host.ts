@@ -31,11 +31,13 @@ async function main(): Promise<void> {
 	]);
 	log(`pi resources: ${JSON.stringify(resources.summary)}`);
 
+	// The plugin's own extension goes last, so it starts after the ones it listens to.
+	const status = join(dirname(fileURLToPath(import.meta.url)), "obsidian-status.mjs");
 	const sources = resolved.extensions.filter((entry) => entry.enabled).map((entry) => entry.path);
 	log(`extension sources: ${sources.join(", ") || "none"}`);
 	const [prepared, commands] = await Promise.all([
 		prepareExtensions({
-			sources,
+			sources: [...sources, status],
 			dir: join(dataDir, "extensions"),
 			npmCommand: settings.getNpmCommand(),
 		}),

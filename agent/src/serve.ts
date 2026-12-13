@@ -13,7 +13,7 @@ export class Dialogs {
 		if (!this.send) return Promise.resolve(undefined);
 		const dialogId = ++this.nextId;
 		this.send({ type: "dialog", dialogId, conversationId, method, args });
-		if (method === "notify") return Promise.resolve(undefined);
+		if (method === "notify" || method === "status") return Promise.resolve(undefined);
 		return new Promise((resolve) => this.open.set(dialogId, resolve));
 	};
 

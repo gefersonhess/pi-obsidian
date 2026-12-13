@@ -121,6 +121,25 @@ it("lists a note's conversations in the picker and resumes an older one", async 
 	await chat.dispose();
 }, 60_000);
 
+it("moves to the note's next conversation when the open one is deleted", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Deleting.md");
+	await chat.send("keep me");
+	await settle(chat, "answer to: keep me");
+	const kept = chat.conversationId!;
+	await chat.startNew();
+	await chat.send("delete me");
+	await settle(chat, "answer to: delete me");
+	const doomed = chat.conversationId!;
+
+	chat["sessions"].remove(doomed);
+	await chat.forget(doomed);
+
+	expect(chat.conversationId).toBe(kept);
+	expect(chat.conversations().map((r) => r.conversationId)).toEqual([kept]);
+	await chat.dispose();
+}, 60_000);
+
 it("brings conversations back after the agent restarts", async () => {
 	for (const running of clients.splice(0)) await running.stop();
 	const chat = chatWith(client());

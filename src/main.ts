@@ -3,6 +3,7 @@ import {
 	type Editor,
 	type EditorPosition,
 	FileSystemAdapter,
+	type FuzzyMatch,
 	FuzzySuggestModal,
 	MarkdownView,
 	Modal,
@@ -12,9 +13,11 @@ import {
 	Setting,
 	TFile,
 	type App,
+	renderResults,
+	setIcon,
 } from "obsidian";
 import { AgentClient } from "./agent-client";
-import { showDialog } from "./dialogs";
+import { confirm, showDialog } from "./dialogs";
 import type { TerminalSession } from "./protocol";
 import { ChoiceModal } from "./choice-modal";
 import { CHAT_VIEW, ChatView } from "./chat-view";
@@ -59,6 +62,16 @@ export default class PiAgentPlugin extends Plugin {
 			callback: () => new QuickPromptModal(this.app, this).open(),
 		});
 		this.addCommand({ id: "browse-conversations", name: "Browse all conversations", callback: () => this.browseConversations() });
+		this.addCommand({
+			id: "delete-conversation",
+			name: "Delete the open conversation",
+			checkCallback: (checking) => {
+				const id = this.chatViews()[0]?.conversationId;
+				const record = id === undefined ? undefined : this.sessions.get(id);
+				if (record && !checking) void this.deleteConversation(record);
+				return record !== undefined;
+			},
+		});
 		this.addCommand({ id: "restart-agent", name: "Restart the agent", callback: () => void this.restartAgent() });
 		this.addCommand({ id: "open-terminal-session", name: "Open a pi terminal session in the chat", callback: () => void this.openTerminalSession() });
 		this.addCommand({ id: "continue-in-terminal", name: "Continue this conversation in the terminal", callback: () => void this.continueInTerminal() });
@@ -213,12 +226,28 @@ export default class PiAgentPlugin extends Plugin {
 	}
 
 	browseConversations(): void {
-		new ConversationModal(this.app, this.sessions.all(), async (record) => {
-			const note = this.app.vault.getAbstractFileByPath(record.notePath);
-			if (note instanceof TFile) await this.app.workspace.getLeaf(false).openFile(note);
-			await this.openChat();
-			await this.chatViews()[0]?.openConversation(record);
-		}).open();
+		new ConversationModal(
+			this.app,
+			this.sessions.all(),
+			async (record) => {
+				const note = this.app.vault.getAbstractFileByPath(record.notePath);
+				if (note instanceof TFile) await this.app.workspace.getLeaf(false).openFile(note);
+				await this.openChat();
+				await this.chatViews()[0]?.openConversation(record);
+			},
+			(record) => this.deleteConversation(record),
+		).open();
+	}
+
+	/** After confirmation, stops the conversation and removes it from the chat's lists; true when deleted. */
+	async deleteConversation(record: SessionRecord): Promise<boolean> {
+		const ok = await confirm(this.app, "Delete conversation?", `"${record.title}" disappears from the chat and can't be reopened.`, "Delete");
+		if (!ok) return false;
+		await this.agent.abort(record.conversationId).catch(() => undefined);
+		this.sessions.remove(record.conversationId);
+		await Promise.all(this.chatViews().map((view) => view.forget(record.conversationId)));
+		new Notice(`pi: deleted "${record.title}".`);
+		return true;
 	}
 
 	async quick(text: string): Promise<void> {
@@ -358,11 +387,28 @@ class TerminalSessionModal extends FuzzySuggestModal<TerminalSession> {
 class ConversationModal extends FuzzySuggestModal<SessionRecord> {
 	constructor(
 		app: App,
-		private readonly records: SessionRecord[],
+		private records: SessionRecord[],
 		private readonly choose: (record: SessionRecord) => Promise<void>,
+		private readonly remove: (record: SessionRecord) => Promise<boolean>,
 	) {
 		super(app);
 		this.setPlaceholder("Search conversations…");
+	}
+
+	renderSuggestion(match: FuzzyMatch<SessionRecord>, el: HTMLElement): void {
+		el.addClass("pi-agent-conversation-item");
+		renderResults(el.createDiv(), this.getItemText(match.item), match.match);
+		const trash = el.createEl("button", { cls: "clickable-icon pi-agent-conversation-delete", attr: { "aria-label": "Delete conversation" } });
+		setIcon(trash, "trash");
+		// Keep the click from also choosing the conversation.
+		trash.onmousedown = (event) => event.stopPropagation();
+		trash.onclick = async (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			if (!(await this.remove(match.item))) return;
+			this.records = this.records.filter((record) => record !== match.item);
+			this.inputEl.dispatchEvent(new Event("input"));
+		};
 	}
 
 	getItems(): SessionRecord[] {

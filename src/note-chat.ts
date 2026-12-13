@@ -68,12 +68,10 @@ export class NoteChat {
 		this.changed();
 	}
 
-	async deleteCurrent(): Promise<void> {
-		if (this.conversationId === undefined) return;
-		const id = this.conversationId;
-		await this.stop().catch(() => undefined);
-		this.sessions.remove(id);
-		await this.open(this.conversations()[0]);
+	/** Moves off conversation `id` after it was removed from the index; shows the note's next one. */
+	async forget(id: number): Promise<void> {
+		if (this.conversationId === id) await this.open(this.conversations()[0]);
+		else this.changed();
 	}
 
 	async send(text: string): Promise<void> {

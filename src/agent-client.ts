@@ -31,6 +31,8 @@ export class AgentClient {
 	private host: HostProcess | undefined;
 	private ready: Promise<ReadyInfo> | undefined;
 	private readonly stateListeners = new Map<number, Set<(state: ChatState) => void>>();
+	private readonly statuses = new Map<number, Map<string, string>>();
+	private readonly statusListeners = new Set<(conversationId: number) => void>();
 
 	constructor(private readonly options: AgentClientOptions) {}
 
@@ -76,10 +78,12 @@ export class AgentClient {
 			env: this.env(),
 		});
 		this.host = host;
+		this.statuses.clear();
 		this.ready = new Promise<ReadyInfo>((resolve, reject) => {
 			host.onRecord((record) => {
 				if (record.type === "ready") resolve(record as unknown as ReadyInfo);
 				else if (record.type === "state") this.emit(record);
+				else if (record.type === "dialog" && record.method === "status") this.setStatus(record as unknown as DialogRequest);
 				else if (record.type === "dialog") void this.answer(record as unknown as DialogRequest);
 			});
 			void host.closed().then((error) => {
@@ -156,6 +160,25 @@ export class AgentClient {
 
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings> {
 		return this.request({ type: "configure", conversationId, ...change });
+	}
+
+	/** Status-line texts pi plugins set for `conversationId` with ctx.ui.setStatus, by key, such as "mode". */
+	status(conversationId: number | undefined): ReadonlyMap<string, string> {
+		return (conversationId !== undefined && this.statuses.get(conversationId)) || new Map();
+	}
+
+	onStatus(listener: (conversationId: number) => void): () => void {
+		this.statusListeners.add(listener);
+		return () => this.statusListeners.delete(listener);
+	}
+
+	private setStatus({ conversationId, args }: DialogRequest): void {
+		const [key, text] = args as [string, string | null];
+		let texts = this.statuses.get(conversationId);
+		if (!texts) this.statuses.set(conversationId, (texts = new Map()));
+		if (text) texts.set(key, text.replace(/\x1b\[[0-9;]*m/g, ""));
+		else texts.delete(key);
+		for (const listener of this.statusListeners) listener(conversationId);
 	}
 
 	private async answer(request: DialogRequest): Promise<void> {
