@@ -51,6 +51,11 @@ class SelectDialog extends SuggestModal<string> {
 	}
 }
 
+/** Asks a yes/no question; resolves true when the user confirms with `action`. */
+export function confirm(app: App, title: string, message: string, action = "OK"): Promise<boolean> {
+	return new Promise((resolve) => new ConfirmDialog(app, title, message, resolve, action).open());
+}
+
 class ConfirmDialog extends Modal {
 	private answer = false;
 
@@ -59,6 +64,7 @@ class ConfirmDialog extends Modal {
 		title: string,
 		message: string,
 		private readonly done: (value: boolean) => void,
+		action = "OK",
 	) {
 		super(app);
 		this.setTitle(title);
@@ -67,7 +73,7 @@ class ConfirmDialog extends Modal {
 			.addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
 			.addButton((button) =>
 				button
-					.setButtonText("OK")
+					.setButtonText(action)
 					.setCta()
 					.onClick(() => {
 						this.answer = true;

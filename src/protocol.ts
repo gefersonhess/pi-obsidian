@@ -11,11 +11,11 @@ export interface ChatState {
 	mode?: string;
 }
 
-/** A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. */
+/** A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. "status" is ctx.ui.setStatus, args [key, text | null]. */
 export interface DialogRequest {
 	dialogId: number;
 	conversationId: number;
-	method: "select" | "confirm" | "input" | "editor" | "notify";
+	method: "select" | "confirm" | "input" | "editor" | "notify" | "status";
 	args: unknown[];
 }
 

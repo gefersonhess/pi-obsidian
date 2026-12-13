@@ -30,13 +30,33 @@ export default function (pi) {
 }
 `;
 
+// Stands in for pi-modes: reports its mode when asked, as pi-modes does for pi-workbench.
+const MODES = `
+export default function (pi) {
+	pi.events.on("pi-workbench:request-mode", () => pi.events.emit("pi-modes:changed", { mode: "plan" }));
+}
+`;
+
+// Reads a file beside itself through __dirname, as pi-modes reads its prompts; Pi supplies __dirname.
+const BESIDE = `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+export default function (pi) {
+	const text = readFileSync(join(__dirname, "beside.txt"), "utf8").trim();
+	pi.registerCommand("beside", {
+		description: "Reads a file beside the extension",
+		handler: async (_args, ctx) => ctx.ui.notify(text, "info"),
+	});
+}
+`;
+
 let pi: FakePi;
 let host: HostProcess;
 let ready: HostRecord;
 const records: HostRecord[] = [];
 
 beforeAll(async () => {
-	pi = await fakePi((body) => (lastRole(body) === "tool" ? { text: "Done." } : { toolCall: "tidy_inbox" }), { "extensions/tidy.js": EXTENSION });
+	pi = await fakePi((body) => (lastRole(body) === "tool" ? { text: "Done." } : { toolCall: "tidy_inbox" }), { "extensions/tidy.js": EXTENSION, "extensions/modes.js": MODES, "extensions/beside/index.js": BESIDE, "extensions/beside/beside.txt": "read beside" });
 	host = new HostProcess({
 		command: process.execPath,
 		args: [HOST, pi.vault, join(pi.root, "data")],
@@ -74,7 +94,7 @@ it("shows an extension's dialogs to the app and hands the answers back to it", a
 		.poll(() => records.some((r) => r.type === "state" && (r.state as ChatState).blocks.some((b) => b.kind === "assistant" && b.text === "Done.")), { timeout: 30_000 })
 		.toBe(true);
 
-	expect(records.filter((r) => r.type === "dialog").map((r) => [r.conversationId, r.method, r.args])).toEqual([
+	expect(records.filter((r) => r.type === "dialog" && r.method !== "status").map((r) => [r.conversationId, r.method, r.args])).toEqual([
 		[conversationId, "notify", ["Tidying the inbox", "info"]],
 		[conversationId, "select", ["Where to?", ["Archive", "Projects"], null]],
 		[conversationId, "confirm", ["Move 3 notes?", "They go to Projects", null]],
@@ -84,10 +104,30 @@ it("shows an extension's dialogs to the app and hands the answers back to it", a
 }, 60_000);
 
 it("lists pi plugins' slash commands and runs one in the conversation instead of prompting the model", async () => {
-	expect(ready.commands).toEqual([{ name: "greet", description: "Says hello" }]);
+	expect(ready.commands).toEqual([
+		{ name: "beside", description: "Reads a file beside the extension" },
+		{ name: "greet", description: "Says hello" },
+	]);
 	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Greet.md" });
 	const before = pi.requests.length;
 	await host.request({ type: "prompt", conversationId, text: "/greet Ana Lu" });
 	await expect.poll(() => records.some((r) => r.type === "dialog" && r.method === "notify" && JSON.stringify(r.args) === '["hello Ana Lu","info"]'), { timeout: 30_000 }).toBe(true);
 	expect(pi.requests.length).toBe(before);
+}, 60_000);
+
+it("runs an extension that finds its own files through __dirname", async () => {
+	expect(ready.failures).toEqual([]);
+	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Beside.md" });
+	const before = pi.requests.length;
+	await host.request({ type: "prompt", conversationId, text: "/beside" });
+	await expect.poll(() => records.some((r) => r.type === "dialog" && r.method === "notify" && JSON.stringify(r.args) === '["read beside","info"]'), { timeout: 30_000 }).toBe(true);
+	expect(pi.requests.length).toBe(before);
+}, 60_000);
+
+it("shows the pi-modes workflow mode in the status line", async () => {
+	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Modes.md" });
+	await host.request({ type: "prompt", conversationId, text: "/greet modes" });
+	await expect
+		.poll(() => records.some((r) => r.type === "dialog" && r.conversationId === conversationId && r.method === "status" && JSON.stringify(r.args) === '["mode","plan"]'), { timeout: 30_000 })
+		.toBe(true);
 }, 60_000);
