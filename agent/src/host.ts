@@ -31,16 +31,20 @@ async function main(): Promise<void> {
 	]);
 	log(`pi resources: ${JSON.stringify(resources.summary)}`);
 
-	// The plugin's own extension goes last, so it starts after the ones it listens to.
+	// The plugin's own extensions go last, so they start after the ones they listen to.
 	// Custom-stream providers (such as @pedro_klein/pi-gateway) run on the host's ModelRuntime
 	// rather than inside the worker thread, where registered provider dispatch is unavailable.
-	const status = join(dirname(fileURLToPath(import.meta.url)), "obsidian-status.mjs");
+	// Extensions that register ask_user are left out: their form is a terminal component, which
+	// Obsidian can't draw, and obsidian-ask.mjs gives the same tool as an Obsidian form.
+	const here = dirname(fileURLToPath(import.meta.url));
+	const own = [join(here, "obsidian-ask.mjs"), join(here, "obsidian-status.mjs")];
 	const sources = resolved.extensions.filter((entry) => entry.enabled).map((entry) => entry.path);
 	log(`extension sources: ${sources.join(", ") || "none"}`);
-	const { commands, hostOnly } = await loadPlugins(sources, vault, models);
-	const workerSources = sources.filter((source) => !hostOnly.has(source));
+	const { commands, hostOnly, askOwners } = await loadPlugins(sources, vault, models);
+	for (const source of askOwners) log(`extension ${source} left out: the plugin's own ask_user replaces its terminal form`);
+	const workerSources = sources.filter((source) => !hostOnly.has(source) && !askOwners.has(source));
 	const prepared = await prepareExtensions({
-		sources: [...workerSources, status],
+		sources: [...workerSources, ...own],
 		dir: join(dataDir, "extensions"),
 		npmCommand: settings.getNpmCommand(),
 	});
@@ -107,13 +111,13 @@ async function importPi<T>(path: string): Promise<T> {
  * Providers that pi plugins add, such as SAP AI Core, register here the way pi registers them, so they
  * are listed and can fetch their models and log in. The extension bridge adds them only while a
  * conversation runs, and not those that fetch their model list. Returns the plugins' slash commands,
- * which run in each conversation's own extensions.
+ * which run in each conversation's own extensions, and the plugins that register ask_user.
  */
 async function loadPlugins(
 	paths: string[],
 	cwd: string,
 	models: ModelRuntime,
-): Promise<{ commands: { name: string; description: string }[]; hostOnly: Set<string> }> {
+): Promise<{ commands: { name: string; description: string }[]; hostOnly: Set<string>; askOwners: Set<string> }> {
 	const { loadExtensions } = await importPi<{ loadExtensions(paths: string[], cwd: string): Promise<LoadExtensionsResult> }>(
 		"core/extensions/loader.js",
 	);
@@ -165,10 +169,11 @@ async function loadPlugins(
 		}
 	}
 
-	const commands = extensions.flatMap((extension) =>
-		[...extension.commands.values()].map(({ name, description }) => ({ name, description: description ?? "" })),
-	);
-	return { commands, hostOnly };
+	const askOwners = new Set(extensions.filter((extension) => extension.tools.has("ask_user")).map((extension) => extension.path));
+	const commands = extensions
+		.filter((extension) => !askOwners.has(extension.path))
+		.flatMap((extension) => [...extension.commands.values()].map(({ name, description }) => ({ name, description: description ?? "" })));
+	return { commands, hostOnly, askOwners };
 }
 
 // findInitialModel is how pi itself picks a model when settings name none.

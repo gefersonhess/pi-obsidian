@@ -56,7 +56,7 @@ it("runs a note conversation on pi-durable with the user's pi model, extensions,
 	const info = (await ready) as { model: string; failures: unknown[]; extensions: string[]; resources: { skills: string[]; prompts: string[] } };
 	expect(info).toMatchObject({ model: "fake/fake-1", failures: [], resources: { prompts: ["stamp"] } });
 	expect(info.resources.skills).toContain("vault-tidy");
-	expect(info.extensions).toEqual([expect.stringContaining("stamp.js"), expect.stringContaining("obsidian-status.mjs")]);
+	expect(info.extensions).toEqual([expect.stringContaining("stamp.js"), expect.stringContaining("obsidian-ask.mjs"), expect.stringContaining("obsidian-status.mjs")]);
 
 	const { conversationId } = await host.request<{ conversationId: number }>({ type: "conversation", notePath: "Projects/Kickoff.md" });
 	const settled = new Promise<ChatState>((resolve) => {

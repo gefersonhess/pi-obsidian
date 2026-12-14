@@ -16,7 +16,7 @@ beforeAll(async () => {
 		const asked = lastUserText(body);
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
 		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
-		if (asked.includes("ask me") && lastRole(body) !== "tool") return { toolCall: "ask_user" };
+		if (asked.includes("ask me") && lastRole(body) !== "tool") return { toolCall: "confirm_edit" };
 		return { text: `answer to: ${asked}` };
 	});
 	const modelsFile = join(pi.agentDir, "models.json");
@@ -54,7 +54,7 @@ export default (pi) => pi.registerProvider(createProvider({ id: "fetching", name
 	process.env.FETCHING_KEY = "test";
 	await writeFile(
 		join(dir, "ask.ts"),
-		`export default (pi) => pi.registerTool({ name: "ask_user", label: "Ask", description: "Asks the user", parameters: { type: "object", properties: {} },
+		`export default (pi) => pi.registerTool({ name: "confirm_edit", label: "Confirm", description: "Asks the user before editing", parameters: { type: "object", properties: {} },
 	async execute(_id, _params, _signal, _onUpdate, ctx) { return { content: [{ type: "text", text: "user said " + (await ctx.ui.confirm("Go ahead?", "It edits notes")) }], details: {} }; } });`,
 	);
 }
