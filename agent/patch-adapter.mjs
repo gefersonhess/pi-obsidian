@@ -42,6 +42,14 @@ patch("index.mjs", [
 	}
 	async input(text, options = {}) {`,
 	],
+	[
+		"\t\tgetAllTools: async (session) => (await session.conversation.agent(BACKGROUND_CONTEXT)).tools.map((tool) => ({",
+		"\t\tgetAllTools: async (session) => (await session.conversation.agent(BACKGROUND_CONTEXT)).extensions.flatMap((each) => (each.tools ?? []).map((tool) => ({",
+	],
+	[
+		"\t\t\t\torigin: \"top-level\"\n\t\t\t}\n\t\t})),\n\t\tgetProvider:",
+		"\t\t\t\torigin: \"top-level\"\n\t\t\t}\n\t\t}))),\n\t\tgetProvider:",
+	],
 ]);
 
 patch("host-worker.mjs", [

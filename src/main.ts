@@ -195,6 +195,7 @@ export default class PiAgentPlugin extends Plugin {
 					await this.openChat();
 					const notePath = this.chatViews()[0]?.notePath ?? "";
 					const id = await this.agent.importSession(session.path, notePath);
+					if (this.settings.defaultModel) await this.agent.configure(id, { model: this.settings.defaultModel });
 					const record = this.sessions.add(id, notePath);
 					this.sessions.recordPrompt(id, session.title);
 					await this.chatViews()[0]?.openConversation(record);
