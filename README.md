@@ -18,7 +18,8 @@ The helper:
 - adds what pi puts in its system prompt: your `AGENTS.md` context files, `SYSTEM.md` and
   `APPEND_SYSTEM.md`, and the list of your skills,
 - expands `/skill:name` and your prompt templates (`/template args`) in chat and quick prompts, as pi does,
-- gives the agent pi-durable's `read`, `write`, `edit` and `bash` tools, working in the vault folder.
+- gives the agent pi-durable's `read`, `write`, `edit` and `bash` tools, working in the vault folder, and its
+  own `ask_user`, which asks you in an Obsidian form.
 
 Each conversation is told which note it belongs to. The plugin keeps the note → conversation list
 in its own `data.json` and follows renamed notes and folders.
@@ -66,8 +67,12 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
 
 ## Limits
 
-- Pop-up prompts from pi plugins (`ctx.ui.confirm`, `select`, `input`) never reach Obsidian: the adapter
-  runs plugins the way pi's print mode does, with no UI. Plugin slash commands don't run either.
+- Pop-up prompts from pi plugins (`ctx.ui.confirm`, `select`, `input`, `editor`) open as Obsidian dialogs, and plugin
+  slash commands run. Terminal components (`ctx.ui.custom`), custom editors and keyboard shortcuts don't: they
+  need pi's terminal.
+- `ask_user` is the plugin's own, drawn as an Obsidian form, with the parameters of
+  [pi-ask](https://www.npmjs.com/package/@pedro_klein/pi-ask). A pi plugin that also registers `ask_user`
+  (and its slash commands) is left out of the chat, since its form is a terminal component; the helper log says so.
 - pi's own built-in system prompt text is not used; pi-durable writes its own around the sections above. Extensions can't register OAuth providers or virtual models; the rest of such an extension still loads.
 - Project-local `.pi/extensions` in the vault are not loaded.
 - pi-durable and the adapter are both marked experimental, so the helper pins exact versions.

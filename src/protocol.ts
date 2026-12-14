@@ -11,12 +11,40 @@ export interface ChatState {
 	mode?: string;
 }
 
-/** A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. "status" is ctx.ui.setStatus, args [key, text | null]. */
+/**
+ * A dialog an extension opened, such as ctx.ui.confirm; the answer goes back to it. "status" is ctx.ui.setStatus,
+ * args [key, text | null]. "ask" is the plugin's own ask_user form, args [AskQuestion[]], answered with an AskAnswer or undefined.
+ */
 export interface DialogRequest {
 	dialogId: number;
 	conversationId: number;
-	method: "select" | "confirm" | "input" | "editor" | "notify" | "status";
+	method: "select" | "confirm" | "input" | "editor" | "notify" | "status" | "ask";
 	args: unknown[];
+}
+
+/** One ask_user option, as the model writes it. */
+export interface AskOption {
+	value: string;
+	label: string;
+	description?: string;
+	recommended?: boolean;
+	action?: { type: "mode-switch"; mode?: string };
+}
+
+/** One ask_user question, with label and options filled in. */
+export interface AskQuestion {
+	id: string;
+	label: string;
+	prompt: string;
+	type: "single" | "multi" | "text";
+	context?: string;
+	options: AskOption[];
+}
+
+/** What the user submitted in the ask_user form: chosen option values per question, or text for text questions. */
+export interface AskAnswer {
+	answers: { id: string; values: string[]; text?: string }[];
+	note?: string;
 }
 
 /** A pi session in the vault, such as one started by pi in the terminal. */

@@ -57,6 +57,16 @@
 .pi-agent-dialog-input, .pi-agent-dialog-editor { width: 100%; }
 .pi-agent-dialog-editor { min-height: 160px; font-family: var(--font-monospace); }
 
+.pi-agent-ask .modal-content { max-height: 70vh; overflow-y: auto; }
+.pi-agent-ask-question { margin-bottom: var(--size-4-4); }
+.pi-agent-ask-label { color: var(--text-muted); font-size: var(--font-ui-smaller); text-transform: uppercase; letter-spacing: 0.05em; }
+.pi-agent-ask-prompt { font-weight: var(--font-semibold); margin-bottom: var(--size-4-1); }
+.pi-agent-ask-context { color: var(--text-muted); font-size: var(--font-ui-small); margin-bottom: var(--size-4-2); }
+.pi-agent-ask-option { display: flex; align-items: flex-start; gap: var(--size-4-2); padding: var(--size-4-1) 0; cursor: pointer; }
+.pi-agent-ask-option input { margin-top: 3px; }
+.pi-agent-ask-option-description { color: var(--text-muted); font-size: var(--font-ui-small); }
+.pi-agent-ask-text, .pi-agent-ask-note { width: 100%; }
+
 .pi-agent-conversation-item {
 	display: flex;
 	align-items: center;
