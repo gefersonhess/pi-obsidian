@@ -5,7 +5,7 @@ import type { Block } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
-import { defaultTitle, type SessionRecord } from "./session-index";
+import { conversationName, noteName, type SessionRecord } from "./session-index";
 
 export const CHAT_VIEW = "pi-agent-chat";
 
@@ -283,7 +283,7 @@ export class ChatView extends ItemView {
 		for (const record of this.chat.conversations()) {
 			menu.addItem((item) =>
 				item
-					.setTitle(`${record.title} · ${ago(record.updatedAt)}`)
+					.setTitle(`${conversationName(record)} · ${ago(record.updatedAt)}`)
 					.setChecked(record.conversationId === this.chat.conversationId)
 					.onClick(() => void this.chat.open(record)),
 			);
@@ -317,8 +317,8 @@ export class ChatView extends ItemView {
 		if (!this.messagesEl) return;
 		const { notePath, state } = this.chat;
 		const count = this.chat.conversations().length;
-		this.noteNameEl.setText(notePath ? notePath.replace(/\.md$/, "").split("/").pop()! : "Vault");
-		this.pickerEl.setText(this.chat.current?.title ?? defaultTitle(notePath));
+		this.noteNameEl.setText(notePath ? noteName(notePath) : "Vault");
+		this.pickerEl.setText(conversationName(this.chat.current ?? { notePath: notePath ?? "" }));
 		this.pickerEl.setAttr("title", `${count} ${count === 1 ? "conversation" : "conversations"} ${this.where()}`);
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		this.sendEl.toggleClass("is-busy", state.busy);

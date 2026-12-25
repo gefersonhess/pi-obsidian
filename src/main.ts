@@ -21,7 +21,7 @@ import { confirm, showDialog } from "./dialogs";
 import type { TerminalSession } from "./protocol";
 import { ChoiceModal } from "./choice-modal";
 import { CHAT_VIEW, ChatView } from "./chat-view";
-import { SessionIndex, type SessionRecord } from "./session-index";
+import { conversationName, SessionIndex, type SessionRecord } from "./session-index";
 
 interface Settings {
 	nodePath: string;
@@ -242,12 +242,12 @@ export default class PiAgentPlugin extends Plugin {
 
 	/** After confirmation, stops the conversation and removes it from the chat's lists; true when deleted. */
 	async deleteConversation(record: SessionRecord): Promise<boolean> {
-		const ok = await confirm(this.app, "Delete conversation?", `"${record.title}" disappears from the chat and can't be reopened.`, "Delete");
+		const ok = await confirm(this.app, "Delete conversation?", `"${conversationName(record)}" disappears from the chat and can't be reopened.`, "Delete");
 		if (!ok) return false;
 		await this.agent.abort(record.conversationId).catch(() => undefined);
 		this.sessions.remove(record.conversationId);
 		await Promise.all(this.chatViews().map((view) => view.forget(record.conversationId)));
-		new Notice(`pi: deleted "${record.title}".`);
+		new Notice(`pi: deleted "${conversationName(record)}".`);
 		return true;
 	}
 
@@ -417,7 +417,7 @@ class ConversationModal extends FuzzySuggestModal<SessionRecord> {
 	}
 
 	getItemText(record: SessionRecord): string {
-		return `${record.title} — ${record.notePath}`;
+		return `${conversationName(record)} — ${record.notePath}`;
 	}
 
 	onChooseItem(record: SessionRecord): void {

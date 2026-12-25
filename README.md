@@ -57,6 +57,7 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   conversation's mode (ask, plan, build…) once you switch it with `/ask`, `/build` and the like.
 - **Switch conversations**: the dropdown under the title lists the note's conversations; *+* starts a
   new one. *Browse all conversations* searches every note's conversations.
+  Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*

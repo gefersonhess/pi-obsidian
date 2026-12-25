@@ -1,6 +1,7 @@
 export interface SessionRecord {
 	conversationId: number;
 	notePath: string;
+	/** What the conversation is about, without the note's name; show it with `conversationName`. */
 	title: string;
 	createdAt: number;
 	updatedAt: number;
@@ -13,7 +14,10 @@ export class SessionIndex {
 	constructor(
 		private records: SessionRecord[],
 		private readonly save: (records: SessionRecord[]) => void,
-	) {}
+	) {
+		// Versions up to 0.10.2 stored the note's name in the default title.
+		for (const record of records) if (record.title === `${UNTITLED} (${noteName(record.notePath)})`) record.title = UNTITLED;
+	}
 
 	all(): SessionRecord[] {
 		return [...this.records].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -31,7 +35,7 @@ export class SessionIndex {
 		const record: SessionRecord = {
 			conversationId,
 			notePath,
-			title: defaultTitle(notePath),
+			title: UNTITLED,
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -43,7 +47,7 @@ export class SessionIndex {
 	recordPrompt(conversationId: number, prompt: string, now = Date.now()): void {
 		const record = this.get(conversationId);
 		if (!record) return;
-		if (isDefaultTitle(record.title, record.notePath)) record.title = titleFrom(prompt, record.notePath);
+		if (record.title === UNTITLED) record.title = titleFrom(prompt);
 		record.updatedAt = now;
 		this.save(this.records);
 	}
@@ -51,18 +55,16 @@ export class SessionIndex {
 	rename(conversationId: number, title: string): void {
 		const record = this.get(conversationId);
 		if (!record) return;
-		record.title = title.trim() || defaultTitle(record.notePath);
+		record.title = title.trim() || UNTITLED;
 		this.save(this.records);
 	}
 
 	moveNote(oldPath: string, newPath: string): void {
 		let changed = false;
 		for (const record of this.records) {
-			const prevPath = record.notePath;
 			if (record.notePath === oldPath) record.notePath = newPath;
 			else if (record.notePath.startsWith(`${oldPath}/`)) record.notePath = newPath + record.notePath.slice(oldPath.length);
 			else continue;
-			if (isDefaultTitle(record.title, prevPath)) record.title = defaultTitle(record.notePath);
 			changed = true;
 		}
 		if (changed) this.save(this.records);
@@ -74,16 +76,17 @@ export class SessionIndex {
 	}
 }
 
-export function defaultTitle(notePath: string | undefined): string {
-	const name = notePath ? notePath.replace(/\.md$/, "").split("/").pop() : "";
-	return name ? `New conversation (${name})` : UNTITLED;
+/** The name a conversation is shown with: its note's name, then its title. Vault-wide conversations have no note. */
+export function conversationName({ notePath, title }: { notePath: string; title?: string }): string {
+	const note = noteName(notePath);
+	return note ? `${note}: ${title ?? UNTITLED}` : (title ?? UNTITLED);
 }
 
-function isDefaultTitle(title: string, notePath: string): boolean {
-	return title === UNTITLED || title === defaultTitle(notePath);
+export function noteName(notePath: string): string {
+	return notePath.replace(/\.md$/, "").split("/").pop()!;
 }
 
-function titleFrom(prompt: string, notePath: string): string {
+function titleFrom(prompt: string): string {
 	const line = prompt.trim().split("\n")[0] ?? "";
-	return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH)}…` : line || defaultTitle(notePath);
+	return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH)}…` : line || UNTITLED;
 }
