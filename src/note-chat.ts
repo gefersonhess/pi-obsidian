@@ -1,4 +1,4 @@
-import type { ChatState, ConversationSettings, ImageAttachment, MessageDraft, QueuedMessage, SettingsChange } from "./protocol";
+import type { ChatState, CompactResult, ConversationSettings, ImageAttachment, MessageDraft, QueuedMessage, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
@@ -7,6 +7,7 @@ export interface AgentPort {
 	prompt(conversationId: number, text: string, images: ImageAttachment[]): Promise<unknown>;
 	unqueue(conversationId: number, messageId: number): Promise<ImageAttachment[] | undefined>;
 	abort(conversationId: number): Promise<unknown>;
+	compact(conversationId: number, instructions?: string): Promise<CompactResult>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
 }
@@ -118,6 +119,13 @@ export class NoteChat {
 		const withdrawn = await Promise.all(this.state.queued.map((message) => this.takeBack(message)));
 		await this.agent.abort(id);
 		return withdrawn.filter((draft) => draft !== undefined);
+	}
+
+	/** Summarizes the conversation's earlier messages, keeping what `instructions` ask for. */
+	async compact(instructions?: string): Promise<CompactResult> {
+		if (this.conversationId === undefined) return "nothing";
+		if (this.state.summarizing) throw new Error("already summarizing this conversation.");
+		return this.agent.compact(this.conversationId, instructions);
 	}
 
 	async dispose(): Promise<void> {

@@ -64,6 +64,10 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Context use**: the top right of the chat shows how much of the model's context the conversation takes. When it
+  runs short, pi summarizes the earlier messages by itself; `/compact` does it on demand, and
+  `/compact keep the decisions` says what the summary must keep. The chat marks the spot, and a click
+  there shows the summary pi continues from. The summarized messages stay in the chat.
 - **Queued messages**: a message sent while pi is working waits above the message box, marked *Queued*,
   and pi gets it when the current answer is done. Its **×** takes it back into the message box, and
   stopping pi takes back all of them.

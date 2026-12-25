@@ -1,3 +1,4 @@
+import { CompactionEntry } from "@earendil-works/pi-durable";
 import type { Block, ChatState, ImageAttachment, ImageRef, NoteChange, QueuedMessage } from "../../src/protocol";
 import { type ChangeGroup, describeChange, type FileChange, groupChanges, UndoEntry } from "./note-changes";
 
@@ -18,6 +19,7 @@ interface Message {
 	errorMessage?: string;
 	toolCallId?: string;
 	isError?: boolean;
+	automatic?: boolean;
 	details?: { change?: FileChange };
 }
 
@@ -30,6 +32,7 @@ interface Live {
 	run?: unknown;
 	generation?: { message?: Message; retry?: { error: string } };
 	runFailure?: { reason: string; detail?: string };
+	compactions?: { trigger: string }[];
 }
 
 interface Inbox {
@@ -50,6 +53,7 @@ export function chatState(view: ViewLike, typed: ReadonlyMap<number, string> = n
 	const messages = entries.map(({ message }) => message);
 	const images = new Map(view.entries.flatMap((entry) => imageRefs(entry)));
 	const undone = undoneChanges(view);
+	const answerEnds = answerEndsIn(messages, busy);
 
 	const blocks: Block[] = [];
 	const pushChanges = (end: number) => {
@@ -57,12 +61,13 @@ export function chatState(view: ViewLike, typed: ReadonlyMap<number, string> = n
 		if (changes.length > 0) blocks.push({ kind: "changes", text: changes.map((change) => change.path).join(", "), changes });
 	};
 	messages.forEach((message, index) => {
+		if (answerEnds.has(index)) pushChanges(index);
 		if (message.role === "user") {
-			pushChanges(index);
 			const text = textOf(message.content).trim();
 			const refs = images.get(message);
 			if (text || refs) blocks.push({ kind: "user", text, ...(refs && { images: refs }) });
 		}
+		if (message.role === "summary") blocks.push({ kind: "summary", text: summaryOf(textOf(message.content)), automatic: message.automatic === true });
 		if (message.role !== "assistant") return;
 		const results = resultsAfter(messages, index);
 		for (const part of partsOf(message.content)) {
@@ -82,8 +87,31 @@ export function chatState(view: ViewLike, typed: ReadonlyMap<number, string> = n
 		const { reason, detail } = live.runFailure;
 		blocks.push({ kind: "notice", text: detail ? `${reason}: ${detail}` : reason });
 	}
-	if (!busy) pushChanges(messages.length);
-	return { blocks, queued: queuedMessages(view, typed), busy, ...(mode && { mode }) };
+	if (answerEnds.has(messages.length)) pushChanges(messages.length);
+	const summarizing = summarizingOf(live);
+	return { blocks, queued: queuedMessages(view, typed), busy, ...(mode && { mode }), ...(summarizing && { summarizing }) };
+}
+
+/** Where answers end in `messages`: before each user message and, once pi is done, the end, but ahead of a summary made after the answer. */
+function answerEndsIn(messages: Message[], busy: boolean): Set<number> {
+	const ends = messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
+	if (!busy) ends.push(messages.length);
+	return new Set(
+		ends.map((end) => {
+			while (messages[end - 1]?.role === "summary") end--;
+			return end;
+		}),
+	);
+}
+
+function summarizingOf({ compactions = [] }: Live): ChatState["summarizing"] {
+	if (compactions.length === 0) return undefined;
+	return compactions.some((compaction) => compaction.trigger === "manual") ? "manual" : "automatic";
+}
+
+/** pi-durable wraps the summary in a note to the model. */
+function summaryOf(text: string): string {
+	return /<summary>\n([\s\S]*)\n<\/summary>$/.exec(text)?.[1] ?? text;
 }
 
 function queuedMessages(view: ViewLike, typed: ReadonlyMap<number, string>): QueuedMessage[] {
@@ -115,9 +143,10 @@ export function findChange(view: ViewLike, id: number): ChangeGroup | undefined 
 }
 
 function messagesOf(view: ViewLike): { id: number; message: Message }[] {
-	return view.entries.flatMap((entry) =>
-		entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[]).map((message) => ({ id: entry.id, message })),
-	);
+	return view.entries.flatMap(({ id, kind, model = [], data }) => {
+		const automatic = (data as { reason?: string } | undefined)?.reason !== "manual";
+		return (model as Message[]).map((message) => ({ id, message: kind === CompactionEntry.kind ? { ...message, role: "summary", automatic } : message }));
+	});
 }
 
 function undoneChanges(view: ViewLike): Set<number> {

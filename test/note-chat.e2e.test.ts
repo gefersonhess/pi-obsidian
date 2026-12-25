@@ -16,6 +16,7 @@ const clients: AgentClient[] = [];
 beforeAll(async () => {
 	pi = await fakePi(async (body) => {
 		const asked = lastUserText(body);
+		if (asked.includes("<conversation>")) return { text: "Fruit was discussed." };
 		if (asked.includes("take your time")) await new Promise<void>((resolve) => (finishSlowAnswer = resolve));
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
 		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
@@ -183,6 +184,26 @@ it("runs a conversation on the model picked for it, before and after it starts",
 	await expect.poll(() => chat.state.blocks.filter((b) => b.text === "model fake-1").length, { timeout: 30_000 }).toBe(1);
 	expect(chat.settings?.thinkingLevel).toBe("off");
 	expect(pi.requests.at(-1)).not.toHaveProperty("reasoning_effort");
+	await chat.dispose();
+}, 60_000);
+
+it("summarizes a long conversation on request, and has nothing to summarize before one exists", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Long.md");
+	expect(await chat.compact()).toBe("nothing");
+	for (const topic of ["apples", "pears"]) {
+		const text = `${topic} ${"word ".repeat(15_000)}`.trim();
+		await chat.send(text);
+		await settle(chat, `answer to: ${text}`);
+	}
+	const before = chat.state.contextTokens!;
+
+	expect(await chat.compact("keep the fruit names")).toBe("done");
+
+	await expect.poll(() => chat.state.blocks.at(-1), { timeout: 30_000 }).toEqual({ kind: "summary", text: "Fruit was discussed.", automatic: false });
+	expect(chat.state.contextTokens).toBeLessThan(before);
+	expect(chat.settings?.contextWindow).toBeGreaterThan(0);
+	expect(lastUserText(pi.requests.at(-1)!)).toContain("Additional focus: keep the fruit names");
 	await chat.dispose();
 }, 60_000);
 

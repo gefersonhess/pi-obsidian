@@ -16,7 +16,7 @@ it("shows nothing unless the message starts with a slash", () => {
 });
 
 it("lists every command for a bare slash and filters by what is typed, prefix matches first", () => {
-	expect(labels("/")).toEqual(["/model", "/thinking", "/new", "/skill:vault-tidy", "/skill:daily-review", "/summarize", "/stamp"]);
+	expect(labels("/")).toEqual(["/model", "/thinking", "/new", "/compact", "/skill:vault-tidy", "/skill:daily-review", "/summarize", "/stamp"]);
 	expect(labels("/s")).toEqual(["/skill:vault-tidy", "/skill:daily-review", "/summarize", "/stamp"]);
 	expect(labels("/TIDY")).toEqual(["/skill:vault-tidy"]);
 	expect(labels("/nothing-like-this")).toEqual([]);
@@ -27,6 +27,7 @@ it("completes commands into what they do", () => {
 	expect(first("/mod")).toEqual({ kind: "complete", text: "/model " });
 	expect(first("/skill:v")).toEqual({ kind: "complete", text: "/skill:vault-tidy " });
 	expect(first("/new")).toEqual({ kind: "new" });
+	expect(first("/comp")).toEqual({ kind: "compact" });
 });
 
 it("searches models and thinking levels after their command", () => {

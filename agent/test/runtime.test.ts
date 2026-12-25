@@ -277,7 +277,7 @@ describe("AgentRuntime", () => {
 		expect(await first.models()).toEqual([`${provider}/small`, `${provider}/big`]);
 
 		const id = await first.conversation(undefined, "Note.md");
-		expect(await first.settings(id)).toEqual({ model: `${provider}/small`, thinkingLevel: "off", thinkingLevels: ["off"] });
+		expect(await first.settings(id)).toEqual({ model: `${provider}/small`, thinkingLevel: "off", thinkingLevels: ["off"], contextWindow: faux.getModel().contextWindow });
 		const changed = await first.configure(id, { model: `${provider}/big`, thinkingLevel: "high" });
 		expect(changed).toMatchObject({ model: `${provider}/big`, thinkingLevel: "high" });
 		expect(changed.thinkingLevels).toContain("high");
@@ -316,6 +316,81 @@ describe("AgentRuntime", () => {
 		const id = await runtime.conversation(undefined, "Note.md");
 		expect(await runtime.settings(id)).toMatchObject({ thinkingLevel: "off" });
 		expect(await runtime.configure(id, { model: `${faux.getModel().provider}/big` })).toMatchObject({ thinkingLevel: "medium" });
+	});
+
+	const long = (topic: string) => `${topic} ${"word ".repeat(20_000)}`;
+
+	it("summarizes earlier messages on demand, keeps them in the chat, and continues from the summary", async () => {
+		const sent: string[] = [];
+		const answer = (text: string) => (ctx: unknown) => {
+			sent.push(JSON.stringify(ctx));
+			return fauxAssistantMessage(text);
+		};
+		faux.setResponses([answer("noted"), answer("noted too"), answer("The user talked about apples."), answer("done")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		await settledState(runtime, id, () => runtime.prompt(id, long("apples")));
+		const before = await settledState(runtime, id, () => runtime.prompt(id, long("pears")));
+		const seen: ChatState[] = [];
+		const stop = await runtime.watch(id, (state) => seen.push(state));
+
+		expect(await runtime.compact(id, "keep the fruit names")).toBe("done");
+
+		await expect.poll(() => seen.at(-1)?.blocks.at(-1)).toEqual({ kind: "summary", text: "The user talked about apples.", automatic: false });
+		await stop();
+		expect(seen.some((state) => state.summarizing === "manual")).toBe(true);
+		const after = seen.at(-1)!;
+		expect(after.summarizing).toBeUndefined();
+		expect(after.blocks.slice(0, -1)).toEqual(before.blocks);
+		expect(after.contextTokens).toBeLessThan(before.contextTokens! * 0.7);
+		expect(sent[2]).toContain("keep the fruit names");
+
+		await settledState(runtime, id, () => runtime.prompt(id, "go on"));
+		expect(sent[3]).toContain("The user talked about apples.");
+		expect(sent[3]).not.toContain("apples word");
+		expect(sent[3]).toContain("pears word");
+	});
+
+	it("marks where a conversation that ran out of room was summarized automatically", async () => {
+		faux = fauxProvider({ models: [{ id: "small", contextWindow: 60_000 }] });
+		faux.setResponses(["one", "two", "three", "four"].map((text) => fauxAssistantMessage(text)));
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		await settledState(runtime, id, () => runtime.prompt(id, long("apples")));
+		const state = await settledState(runtime, id, () => runtime.prompt(id, long("pears")));
+		expect(state.blocks).toContainEqual({ kind: "summary", text: "two", automatic: true });
+		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "three" });
+	});
+
+	it("has nothing to summarize in a short conversation", async () => {
+		faux.setResponses([fauxAssistantMessage("hello")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "hi"));
+		expect(await runtime.compact(id)).toBe("nothing");
+		expect(state.contextTokens).toBeGreaterThan(0);
+		expect((await runtime.settings(id)).contextWindow).toBe(faux.getModel().contextWindow);
+	});
+
+	it("cancels a summary the user stops, and says why one failed", async () => {
+		faux.setResponses([
+			fauxAssistantMessage("noted"),
+			fauxAssistantMessage("noted too"),
+			(_context, options) =>
+				new Promise((resolve) => options?.signal?.addEventListener("abort", () => resolve(fauxAssistantMessage("late")), { once: true })),
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: "model said no" }),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		await settledState(runtime, id, () => runtime.prompt(id, long("apples")));
+		await settledState(runtime, id, () => runtime.prompt(id, long("pears")));
+
+		const cancelled = runtime.compact(id);
+		await expect.poll(() => faux.state.callCount).toBe(3);
+		await runtime.abort(id);
+		expect(await cancelled).toBe("cancelled");
+
+		await expect(runtime.compact(id)).rejects.toThrow("model said no");
 	});
 
 	it("starts a new conversation for an unknown id", async () => {

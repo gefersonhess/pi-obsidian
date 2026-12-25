@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { ChatState, ConversationSettings, DialogRequest, ImageAttachment, ImageRef, SettingsChange, TerminalSession } from "./protocol";
+import type { ChatState, CompactResult, ConversationSettings, DialogRequest, ImageAttachment, ImageRef, SettingsChange, TerminalSession } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
 
 declare const AGENT_FILES: Record<string, string>;
@@ -137,6 +137,10 @@ export class AgentClient {
 
 	abort(conversationId: number): Promise<unknown> {
 		return this.request({ type: "abort", conversationId });
+	}
+
+	async compact(conversationId: number, instructions?: string): Promise<CompactResult> {
+		return (await this.request<{ result: CompactResult }>({ type: "compact", conversationId, instructions })).result;
 	}
 
 	/** Takes a change that pi made to a file back out; `changeId` is its NoteChange id. */
