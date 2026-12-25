@@ -13,6 +13,7 @@ import {
 	Setting,
 	TFile,
 	type App,
+	type WorkspaceLeaf,
 	renderResults,
 	setIcon,
 } from "obsidian";
@@ -226,13 +227,32 @@ export default class PiAgentPlugin extends Plugin {
 		}
 	}
 
+	/** Brings the note to the front, reusing its tab when it has one. Does nothing for the vault ("") or a deleted note. */
+	async openNote(path: string): Promise<void> {
+		const { vault, workspace } = this.app;
+		const note = vault.getAbstractFileByPath(path);
+		if (!(note instanceof TFile)) return;
+		const tabs = workspace.getLeavesOfType("markdown").filter((leaf) => leaf.getViewState().state?.file === path);
+		const tab = tabs.find((leaf) => leaf.view.containerEl.isShown()) ?? tabs[0];
+		if (tab) workspace.setActiveLeaf(tab, { focus: true });
+		else await this.leafForNote().openFile(note);
+	}
+
+	/** Where a note opens: the usual tab, or above the chat when no other tab in the editor area is free, so the chat stays visible. */
+	private leafForNote(): WorkspaceLeaf {
+		const { workspace } = this.app;
+		const leaves: WorkspaceLeaf[] = [];
+		workspace.iterateRootLeaves((leaf) => void leaves.push(leaf));
+		const chat = leaves.find((leaf) => leaf.view instanceof ChatView);
+		const taken = leaves.every((leaf) => leaf === chat || leaf.getViewState().pinned);
+		return chat && taken ? workspace.createLeafBySplit(chat, "horizontal", true) : workspace.getLeaf(false);
+	}
+
 	browseConversations(): void {
 		new ConversationModal(
 			this.app,
 			this.sessions.all(),
 			async (record) => {
-				const note = this.app.vault.getAbstractFileByPath(record.notePath);
-				if (note instanceof TFile) await this.app.workspace.getLeaf(false).openFile(note);
 				await this.openChat();
 				await this.chatViews()[0]?.openConversation(record);
 			},
