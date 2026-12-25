@@ -64,7 +64,7 @@
 .pi-agent-slash-item { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: var(--radius-s); cursor: pointer; }
 .pi-agent-slash-item.is-selected, .pi-agent-slash-item:hover { background: var(--background-modifier-hover); }
 .pi-agent-slash-label { font-family: var(--font-monospace); font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-left: auto; white-space: nowrap; }
+.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1 1 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-composer { position: relative; padding: 12px; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 8px; }
 .pi-agent-composer.is-dropping textarea { border-color: var(--interactive-accent); }
 .pi-agent-images { display: flex; flex-wrap: wrap; gap: 8px; }

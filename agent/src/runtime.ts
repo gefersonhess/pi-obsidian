@@ -338,6 +338,7 @@ function noteInstructions(vault: string, notePath: string): string {
 		notePath
 			? `This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`
 			: "This conversation is about the vault as a whole, not one note.",
+		'The user mentions a note as @path, or @"path" when it has spaces. The @ and the quotes are not part of the path.',
 	].join("\n");
 }
 
