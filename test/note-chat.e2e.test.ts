@@ -262,3 +262,20 @@ it("opens the picked conversation even while its note is still loading its lates
 	await settle(chat, "answer to: older question");
 	await chat.dispose();
 }, 60_000);
+
+it("lists a note pi wrote in the chat and undoes it through the plugin's client", async () => {
+	await rm(join(pi.vault, "todo.md"), { force: true });
+	const agent = client();
+	const chat = chatWith(agent);
+	await chat.showNote("Undo.md");
+	await chat.send("write a todo");
+	const { blocks } = await settle(chat, "answer to: write a todo");
+	const last = blocks.at(-1);
+	expect(last).toMatchObject({ kind: "changes", changes: [{ path: "todo.md", created: true, undone: false, diff: ["+- buy milk"] }] });
+
+	await agent.undo(chat.conversationId!, last?.kind === "changes" ? last.changes[0]!.id : -1);
+
+	await expect.poll(() => chat.state.blocks.at(-1), { timeout: 30_000 }).toMatchObject({ kind: "changes", changes: [{ undone: true }] });
+	await expect(readFile(join(pi.vault, "todo.md"), "utf8")).rejects.toThrow("ENOENT");
+	await chat.dispose();
+}, 60_000);

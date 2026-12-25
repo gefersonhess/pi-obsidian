@@ -1,4 +1,5 @@
-import type { Block, ChatState } from "../../src/protocol";
+import type { Block, ChatState, NoteChange } from "../../src/protocol";
+import { type ChangeGroup, describeChange, type FileChange, groupChanges, UndoEntry } from "./note-changes";
 
 interface Part {
 	type: string;
@@ -15,10 +16,11 @@ interface Message {
 	errorMessage?: string;
 	toolCallId?: string;
 	isError?: boolean;
+	details?: { change?: FileChange };
 }
 
 interface ViewLike {
-	readonly entries: readonly { readonly kind: string; readonly model?: readonly unknown[]; readonly data?: unknown }[];
+	readonly entries: readonly { readonly id: number; readonly kind: string; readonly model?: readonly unknown[]; readonly data?: unknown }[];
 	readonly docs: Readonly<Record<string, unknown>>;
 }
 
@@ -37,11 +39,20 @@ export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
 	const mode = modeOf(view);
-	const messages = view.entries.flatMap((entry) => (entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[])));
+	const entries = messagesOf(view);
+	const messages = entries.map(({ message }) => message);
+	const undone = undoneChanges(view);
 
 	const blocks: Block[] = [];
+	const pushChanges = (end: number) => {
+		const changes = answerChanges(entries, end).map((group) => ({ ...described(group), undone: undone.has(group.id) }));
+		if (changes.length > 0) blocks.push({ kind: "changes", text: changes.map((change) => change.path).join(", "), changes });
+	};
 	messages.forEach((message, index) => {
-		if (message.role === "user") pushText(blocks, "user", textOf(message.content));
+		if (message.role === "user") {
+			pushChanges(index);
+			pushText(blocks, "user", textOf(message.content));
+		}
 		if (message.role !== "assistant") return;
 		const results = resultsAfter(messages, index);
 		for (const part of partsOf(message.content)) {
@@ -61,7 +72,43 @@ export function chatState(view: ViewLike): ChatState {
 		const { reason, detail } = live.runFailure;
 		blocks.push({ kind: "notice", text: detail ? `${reason}: ${detail}` : reason });
 	}
+	if (!busy) pushChanges(messages.length);
 	return { blocks, busy, ...(mode && { mode }) };
+}
+
+/** The change with `id`, unless it was undone. */
+export function findChange(view: ViewLike, id: number): ChangeGroup | undefined {
+	if (undoneChanges(view).has(id)) return undefined;
+	const entries = messagesOf(view);
+	const start = entries.findIndex((entry) => entry.id === id);
+	const next = entries.findIndex(({ message }, index) => index > start && message.role === "user");
+	return answerChanges(entries, next === -1 ? entries.length : next).find((group) => group.id === id);
+}
+
+function messagesOf(view: ViewLike): { id: number; message: Message }[] {
+	return view.entries.flatMap((entry) =>
+		entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[]).map((message) => ({ id: entry.id, message })),
+	);
+}
+
+function undoneChanges(view: ViewLike): Set<number> {
+	return new Set(view.entries.flatMap((entry) => (entry.kind === UndoEntry.kind ? [(entry.data as { changeId: number }).changeId] : [])));
+}
+
+/** What the answer whose messages end before `end` changed. */
+function answerChanges(entries: { id: number; message: Message }[], end: number): ChangeGroup[] {
+	let start = end;
+	while (start > 0 && entries[start - 1]!.message.role !== "user") start--;
+	return groupChanges(entries.slice(start, end).flatMap(({ id, message }) => (message.details?.change ? [{ id, change: message.details.change }] : [])));
+}
+
+/** Diffs are kept because the state is rebuilt for every streamed piece of an answer. */
+const descriptions = new WeakMap<FileChange, Omit<NoteChange, "undone">>();
+
+function described(group: ChangeGroup): Omit<NoteChange, "undone"> {
+	let description = descriptions.get(group.last);
+	if (!description) descriptions.set(group.last, (description = describeChange(group)));
+	return description;
 }
 
 /** The workflow mode the pi-modes extension last recorded, such as `build`. */

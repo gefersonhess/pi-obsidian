@@ -1,7 +1,8 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
+import { changesEl } from "./changes";
 import { ChoiceModal } from "./choice-modal";
-import { DEFAULT_THINKING_LEVEL, type Block } from "./protocol";
+import { DEFAULT_THINKING_LEVEL, type Block, type NoteChange } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
@@ -19,6 +20,7 @@ export class ChatView extends ItemView {
 	private trailerEl!: HTMLElement;
 	private rendered: { key: string; el: HTMLElement }[] = [];
 	private openTools = new Set<number>();
+	private openChanges = new Set<number>();
 	private shownConversation: number | undefined;
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
@@ -438,6 +440,16 @@ export class ChatView extends ItemView {
 		if (atBottom) el.scrollTop = el.scrollHeight;
 	}
 
+	private async undo(change: NoteChange): Promise<boolean> {
+		try {
+			await this.plugin.agent.undo(this.shownConversation!, change.id);
+			return true;
+		} catch (error) {
+			new Notice(`pi: couldn't undo: ${(error as Error).message}`);
+			return false;
+		}
+	}
+
 	private blockEl(block: Block, index: number): HTMLElement {
 		if (block.kind === "user") return createDiv({ cls: "pi-agent-user", text: block.text });
 		if (block.kind === "tool") {
@@ -460,6 +472,12 @@ export class ChatView extends ItemView {
 			setIcon(el.createSpan("pi-agent-tool-icon"), "alert-triangle");
 			el.createSpan({ text: block.text });
 			return el;
+		}
+		if (block.kind === "changes") {
+			return changesEl(block.changes, this.openChanges, {
+				open: (path) => void this.plugin.openNote(path),
+				undo: (change) => this.undo(change),
+			});
 		}
 		const el = createDiv("pi-agent-assistant");
 		void MarkdownRenderer.render(this.app, block.text, el.createDiv("pi-agent-markdown markdown-rendered"), this.chat.notePath ?? "", this);
