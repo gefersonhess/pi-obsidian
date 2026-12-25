@@ -10,6 +10,8 @@ import { conversationName, noteName, type SessionRecord } from "./session-index"
 export const CHAT_VIEW = "pi-agent-chat";
 
 export class ChatView extends ItemView {
+	/** Notes open beside the chat, never in place of it. */
+	navigation = false;
 	private chat: NoteChat;
 	private noteNameEl!: HTMLElement;
 	private pickerEl!: HTMLButtonElement;
@@ -148,8 +150,11 @@ export class ChatView extends ItemView {
 		void this.chat.showNote(note.path).catch((error: Error) => new Notice(`pi: ${error.message}`));
 	}
 
-	openConversation(record: SessionRecord): Promise<void> {
-		return this.chat.open(record);
+	/** Shows the conversation, with the note it belongs to open in the editor. */
+	async openConversation(record: SessionRecord): Promise<void> {
+		await this.plugin.openNote(record.notePath);
+		await this.chat.open(record);
+		this.focusInput();
 	}
 
 	/** Moves off conversation `id` after it was deleted. */
@@ -285,7 +290,7 @@ export class ChatView extends ItemView {
 				item
 					.setTitle(`${conversationName(record)} · ${ago(record.updatedAt)}`)
 					.setChecked(record.conversationId === this.chat.conversationId)
-					.onClick(() => void this.chat.open(record)),
+					.onClick(() => void this.openConversation(record)),
 			);
 		}
 		menu.addSeparator();

@@ -239,3 +239,23 @@ it("keeps a chat working after another helper took over its data", async () => {
 	expect(texts(await settle(chat, "answer to: still there?")).slice(-2)).toEqual(["still there?", "answer to: still there?"]);
 	await chat.dispose();
 }, 60_000);
+
+it("opens the picked conversation even while its note is still loading its latest one", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Picked.md");
+	await chat.send("older question");
+	await settle(chat, "answer to: older question");
+	const older = chat.current!;
+	await chat.startNew();
+	await chat.send("newer question");
+	await settle(chat, "answer to: newer question");
+	await chat.showNote("Elsewhere.md");
+	await chat.send("other question");
+	await settle(chat, "answer to: other question");
+
+	await Promise.all([chat.showNote("Picked.md"), chat.open(older)]);
+
+	expect(chat.current?.conversationId).toBe(older.conversationId);
+	await settle(chat, "answer to: older question");
+	await chat.dispose();
+}, 60_000);

@@ -49,6 +49,7 @@ export class NoteChat {
 	async open(record: SessionRecord | undefined): Promise<void> {
 		const generation = ++this.generation;
 		await this.detach();
+		if (generation !== this.generation) return;
 		if (record) this.notePath = record.notePath;
 		this.conversationId = record?.conversationId;
 		this.state = EMPTY;
