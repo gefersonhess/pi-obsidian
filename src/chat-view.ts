@@ -420,7 +420,7 @@ export class ChatView extends ItemView {
 			const row = this.queueEl.createDiv("pi-agent-queued");
 			row.createSpan({ cls: "pi-agent-queued-label", text: "Queued" });
 			const images = message.images && `${message.images} ${message.images === 1 ? "image" : "images"}`;
-			row.createSpan({ cls: "pi-agent-queued-text", text: [message.text, images].filter(Boolean).join(" · "), attr: { title: message.text } });
+			row.createSpan({ cls: "pi-agent-queued-text", text: [images, message.text].filter(Boolean).join(" · "), attr: { title: message.text } });
 			const back = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Take back" } });
 			setIcon(back, "x");
 			back.onclick = () => void this.takeBack(message);
