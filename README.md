@@ -64,6 +64,9 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Queued messages**: a message sent while pi is working waits above the message box, marked *Queued*,
+  and pi gets it when the current answer is done. Its **×** takes it back into the message box, and
+  stopping pi takes back all of them.
 - **Images**: paste or drop screenshots (PNG, JPEG, GIF or WebP, up to 5) into the message box to send them with the
   message. Large ones are shrunk to what the model accepts, and a model that can't read images says so.
 - **Review and undo**: under each answer, the chat lists the files pi changed. Click one to see its diff, or *Undo* to

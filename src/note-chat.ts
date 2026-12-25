@@ -1,16 +1,17 @@
-import type { ChatState, ConversationSettings, ImageAttachment, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, ImageAttachment, MessageDraft, QueuedMessage, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
 	conversation(conversationId: number | undefined, notePath: string): Promise<number>;
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
 	prompt(conversationId: number, text: string, images: ImageAttachment[]): Promise<unknown>;
+	unqueue(conversationId: number, messageId: number): Promise<ImageAttachment[] | undefined>;
 	abort(conversationId: number): Promise<unknown>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
 }
 
-const EMPTY: ChatState = { blocks: [], busy: false };
+const EMPTY: ChatState = { blocks: [], queued: [], busy: false };
 
 /** What the chat sidebar shows: the open note, which of its conversations is selected, and that conversation's state. */
 export class NoteChat {
@@ -104,8 +105,19 @@ export class NoteChat {
 		this.changed();
 	}
 
-	async stop(): Promise<void> {
-		if (this.conversationId !== undefined) await this.agent.abort(this.conversationId);
+	/** Withdraws a queued message; undefined when pi already started on it. */
+	async takeBack({ id, text }: QueuedMessage): Promise<MessageDraft | undefined> {
+		const images = this.conversationId === undefined ? undefined : await this.agent.unqueue(this.conversationId, id);
+		return images && { text, images };
+	}
+
+	/** Stops pi and returns the queued messages it withdrew, which stopping would otherwise drop. */
+	async stop(): Promise<MessageDraft[]> {
+		const id = this.conversationId;
+		if (id === undefined) return [];
+		const withdrawn = await Promise.all(this.state.queued.map((message) => this.takeBack(message)));
+		await this.agent.abort(id);
+		return withdrawn.filter((draft) => draft !== undefined);
 	}
 
 	async dispose(): Promise<void> {

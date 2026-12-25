@@ -34,8 +34,23 @@ export interface NoteChange {
 	hiddenLines: number;
 }
 
+/** A message sent while pi was working, waiting for its turn. */
+export interface QueuedMessage {
+	id: number;
+	text: string;
+	/** How many images it carries; absent without any. */
+	images?: number;
+}
+
+/** A message that isn't sent, or was taken back. */
+export interface MessageDraft {
+	text: string;
+	images: ImageAttachment[];
+}
+
 export interface ChatState {
 	blocks: Block[];
+	queued: QueuedMessage[];
 	busy: boolean;
 	/** The pi-modes workflow mode, such as `build`; absent when the extension isn't installed. */
 	mode?: string;

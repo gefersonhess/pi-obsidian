@@ -130,6 +130,11 @@ export class AgentClient {
 		return this.request({ type: "image", conversationId, ...ref });
 	}
 
+	/** Takes a queued message back and returns its images; undefined when pi already started on it. */
+	async unqueue(conversationId: number, messageId: number): Promise<ImageAttachment[] | undefined> {
+		return (await this.request<{ images?: ImageAttachment[] }>({ type: "unqueue", conversationId, messageId })).images;
+	}
+
 	abort(conversationId: number): Promise<unknown> {
 		return this.request({ type: "abort", conversationId });
 	}

@@ -11,6 +11,7 @@ import {
 	type ModelRef,
 	type Registry,
 	type Storage,
+	type SubmissionId,
 	ToolResultEntry,
 	UserEntry,
 } from "@earendil-works/pi-durable";
@@ -21,7 +22,7 @@ import { fitImage } from "@earendil-works/pi-durable/images/fit";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { CodingTools, imageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type ImageAttachment, type ImageRef, type SettingsChange, type TerminalSession } from "../../src/protocol";
-import { chatState, findChange, imagesOf, lastAnswer } from "./blocks";
+import { chatState, findChange, imagesOf, lastAnswer, queuedImages } from "./blocks";
 import { recordNoteChanges, undoChange, UndoEntry } from "./note-changes";
 
 const context = BACKGROUND_CONTEXT;
@@ -62,6 +63,8 @@ interface Workspace {
 
 export class AgentRuntime {
 	private readonly attached = new Map<number, Promise<AttachedExtensions>>();
+	/** What the user typed for messages whose sent text differs, such as an expanded prompt template. */
+	private readonly typed = new Map<number, string>();
 
 	private constructor(
 		private readonly options: RuntimeOptions,
@@ -97,9 +100,9 @@ export class AgentRuntime {
 
 	async watch(id: number, listener: (state: ChatState) => void): Promise<() => Promise<void>> {
 		const watch = await (await this.get(id)).watch(context, WATCH_WINDOW);
-		listener(chatState(watch.value));
+		listener(chatState(watch.value, this.typed));
 		watch.start(async (call) => {
-			if (call.kind === "value") listener(chatState(call.value));
+			if (call.kind === "value") listener(chatState(call.value, this.typed));
 		});
 		return async () => {
 			await watch.stop();
@@ -111,7 +114,18 @@ export class AgentRuntime {
 		const fitted = images.length > 0 ? await this.fit(conversation, images) : [];
 		const extensions = await this.extensions(this.main, conversation);
 		const content = await this.input(extensions, text, fitted);
-		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
+		if (content === undefined) return;
+		await conversation.commit(async (tx) => {
+			const submission = await conversation.admit(tx, { type: "input", content });
+			if (content !== text) this.typed.set(submission, text);
+		}, context);
+	}
+
+	/** Takes a queued message back and returns its images; undefined when pi already started on it. */
+	async unqueue(id: number, messageId: number): Promise<ImageAttachment[] | undefined> {
+		const images = queuedImages(await snapshot(await this.get(id)), messageId);
+		const outcome = await this.main.harness.abortSubmission(messageId as SubmissionId, context, id as ConversationId);
+		return outcome === "aborted" ? images : undefined;
 	}
 
 	/** An image sent earlier in conversation `id`. */
@@ -197,9 +211,7 @@ export class AgentRuntime {
 	/** Takes one of the conversation's note changes back out of its file. */
 	async undo(id: number, changeId: number): Promise<void> {
 		const conversation = await this.get(id);
-		const watch = await conversation.watch(context, WATCH_WINDOW);
-		const view = watch.value;
-		await watch.stop();
+		const view = await snapshot(conversation);
 		if (chatState(view).busy) throw new Error("pi is still working. Undo when it's done.");
 		const change = findChange(view, changeId);
 		if (!change) throw new Error("That change was already undone.");
@@ -313,6 +325,12 @@ export class AgentRuntime {
 		}
 		return attached;
 	}
+}
+
+async function snapshot(conversation: Conversation) {
+	const watch = await conversation.watch(context, WATCH_WINDOW);
+	await watch.stop();
+	return watch.value;
 }
 
 async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise<Workspace> {
