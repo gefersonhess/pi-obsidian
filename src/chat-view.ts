@@ -5,6 +5,7 @@ import { DEFAULT_THINKING_LEVEL, type Block } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
+import { mentionSuggestions } from "./note-mentions";
 import { conversationName, noteName, type SessionRecord } from "./session-index";
 
 export const CHAT_VIEW = "pi-agent-chat";
@@ -71,8 +72,8 @@ export class ChatView extends ItemView {
 		this.messagesEl.onclick = (event) => this.followLink(event);
 
 		const composer = root.createDiv("pi-agent-composer");
-		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
-		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
+		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Suggestions" } });
+		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands, @ for notes", "aria-label": "Message pi" } });
 		this.inputEl.oninput = () => {
 			this.fitInput();
 			this.updateMenu();
@@ -218,14 +219,17 @@ export class ChatView extends ItemView {
 	private updateMenu(): void {
 		if (this.models.length === 0 && this.ready && this.inputEl.value.startsWith("/model")) this.loadModels();
 		const resources = this.ready?.resources;
-		this.suggestions =
+		const items =
 			slashSuggestions(this.inputEl.value, {
 				models: this.models,
 				thinkingLevels: this.chat.settings?.thinkingLevels ?? THINKING_LEVELS,
 				skills: resources?.skills ?? [],
 				prompts: resources?.prompts ?? [],
 				commands: this.ready?.commands,
-			}) ?? [];
+			}) ??
+			mentionSuggestions(this.inputEl.value, this.inputEl.selectionStart, this.app.vault.getMarkdownFiles()) ??
+			[];
+		this.suggestions = items.slice(0, 50);
 		this.selected = 0;
 		this.renderMenu();
 	}
@@ -238,7 +242,7 @@ export class ChatView extends ItemView {
 	private renderMenu(): void {
 		this.menuEl.empty();
 		this.menuEl.toggleClass("is-open", this.suggestions.length > 0);
-		this.suggestions.slice(0, 50).forEach((item, index) => {
+		this.suggestions.forEach((item, index) => {
 			const row = this.menuEl.createDiv({ cls: "pi-agent-slash-item", attr: { role: "option", "aria-selected": String(index === this.selected) } });
 			row.toggleClass("is-selected", index === this.selected);
 			row.createSpan({ cls: "pi-agent-slash-label", text: item.label });
@@ -255,6 +259,9 @@ export class ChatView extends ItemView {
 		const { action } = item;
 		if (action.kind === "complete") {
 			this.inputEl.value = action.text;
+			const caret = action.caret ?? action.text.length;
+			this.inputEl.setSelectionRange(caret, caret);
+			this.fitInput();
 			this.updateMenu();
 			this.inputEl.focus();
 			return;
@@ -433,7 +440,7 @@ export class ChatView extends ItemView {
 		} else if (blocks.length === 0) {
 			this.trailerEl.addClass("pi-agent-empty");
 			this.trailerEl.createDiv({ text: `Ask about ${this.chat.notePath ? "this note" : "your vault"}.` });
-			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template. Shift+Enter adds a line." });
+			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template, and @ to mention a note. Shift+Enter adds a line." });
 		}
 		if (atBottom) el.scrollTop = el.scrollHeight;
 	}
