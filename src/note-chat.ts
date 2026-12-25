@@ -1,10 +1,10 @@
-import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, ImageAttachment, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
 	conversation(conversationId: number | undefined, notePath: string): Promise<number>;
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
-	prompt(conversationId: number, text: string): Promise<unknown>;
+	prompt(conversationId: number, text: string, images: ImageAttachment[]): Promise<unknown>;
 	abort(conversationId: number): Promise<unknown>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
@@ -75,9 +75,9 @@ export class NoteChat {
 		else this.changed();
 	}
 
-	async send(text: string): Promise<void> {
+	async send(text: string, images: ImageAttachment[] = []): Promise<void> {
 		const notePath = this.notePath ?? "";
-		if (!text.trim()) return;
+		if (!text.trim() && images.length === 0) return;
 		if (this.conversationId === undefined || !this.unwatch) {
 			const created = this.conversationId === undefined;
 			const id = await this.agent.conversation(this.conversationId, notePath);
@@ -89,7 +89,7 @@ export class NoteChat {
 		}
 		this.sessions.recordPrompt(this.conversationId!, text);
 		this.changed();
-		await this.agent.prompt(this.conversationId!, text);
+		await this.agent.prompt(this.conversationId!, text, images);
 	}
 
 	/** Changes the model or thinking level of the selected conversation, or of the next one created. */

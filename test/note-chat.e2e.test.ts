@@ -5,6 +5,7 @@ import { AgentClient, type AgentClientOptions } from "../src/agent-client";
 import { NoteChat } from "../src/note-chat";
 import type { ChatState, DialogRequest } from "../src/protocol";
 import { SessionIndex, type SessionRecord } from "../src/session-index";
+import { png } from "./png";
 import { fakePi, lastRole, lastUserText, type FakePi } from "./fake-pi";
 
 let pi: FakePi;
@@ -21,7 +22,7 @@ beforeAll(async () => {
 	});
 	const modelsFile = join(pi.agentDir, "models.json");
 	const config = JSON.parse(await readFile(modelsFile, "utf8"));
-	config.providers.fake.models.push({ id: "fake-2", reasoning: true });
+	config.providers.fake.models.push({ id: "fake-2", reasoning: true }, { id: "fake-eyes", input: ["text", "image"] });
 	await writeFile(modelsFile, JSON.stringify(config));
 	await writePluginProviders(config.providers.fake.baseUrl);
 	process.env.PI_CODING_AGENT_DIR = pi.agentDir;
@@ -181,6 +182,25 @@ it("runs a conversation on the model picked for it, before and after it starts",
 	expect(chat.settings?.thinkingLevel).toBe("off");
 	expect(pi.requests.at(-1)).not.toHaveProperty("reasoning_effort");
 	await chat.dispose();
+}, 60_000);
+
+it("sends an image to the model and brings it back after the agent restarts", async () => {
+	const chat = chatWith(client(), () => ({ model: "fake/fake-eyes" }));
+	await chat.showNote("Images.md");
+	const image = png(3, 3);
+	await chat.send("", [image]);
+	await expect.poll(() => !chat.state.busy && chat.state.blocks.length, { timeout: 30_000 }).toBe(2);
+	expect(lastUserText(pi.requests.at(-1)!)).toContain(`data:image/png;base64,${image.data}`);
+	await chat.dispose();
+	for (const running of clients.splice(0)) await running.stop();
+
+	const agent = client();
+	const later = chatWith(agent);
+	await later.showNote("Images.md");
+	await expect.poll(() => later.state.blocks.length, { timeout: 30_000 }).toBe(2);
+	const [asked] = later.state.blocks;
+	expect(asked?.kind === "user" && (await agent.image(later.conversationId!, asked.images![0]!))).toEqual(image);
+	await later.dispose();
 }, 60_000);
 
 it("starts new conversations and quick prompts on the default model from the plugin settings", async () => {
