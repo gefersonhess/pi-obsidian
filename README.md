@@ -62,6 +62,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Images**: paste or drop screenshots (PNG, JPEG, GIF or WebP, up to 5) into the message box to send them with the
+  message. Large ones are shrunk to what the model accepts, and a model that can't read images says so.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*
   command, or the trash icon in *Browse all conversations*. Each asks first.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a

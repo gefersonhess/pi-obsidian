@@ -1,4 +1,4 @@
-import type { Block, ChatState } from "../../src/protocol";
+import type { Block, ChatState, ImageAttachment, ImageRef } from "../../src/protocol";
 
 interface Part {
 	type: string;
@@ -6,6 +6,8 @@ interface Part {
 	name?: string;
 	id?: string;
 	arguments?: Record<string, unknown>;
+	mimeType?: string;
+	data?: string;
 }
 
 interface Message {
@@ -18,7 +20,7 @@ interface Message {
 }
 
 interface ViewLike {
-	readonly entries: readonly { readonly kind: string; readonly model?: readonly unknown[]; readonly data?: unknown }[];
+	readonly entries: readonly { readonly id: number; readonly kind: string; readonly model?: readonly unknown[]; readonly data?: unknown }[];
 	readonly docs: Readonly<Record<string, unknown>>;
 }
 
@@ -37,15 +39,21 @@ export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
 	const mode = modeOf(view);
-	const messages = view.entries.flatMap((entry) => (entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[])));
+	const entries = view.entries.filter((entry) => entry.kind !== "pi.compaction");
+	const messages = entries.flatMap((entry) => (entry.model ?? []) as Message[]);
+	const images = new Map(entries.flatMap((entry) => imageRefs(entry)));
 
 	const blocks: Block[] = [];
 	messages.forEach((message, index) => {
-		if (message.role === "user") pushText(blocks, "user", textOf(message.content));
+		if (message.role === "user") {
+			const text = textOf(message.content).trim();
+			const refs = images.get(message);
+			if (text || refs) blocks.push({ kind: "user", text, ...(refs && { images: refs }) });
+		}
 		if (message.role !== "assistant") return;
 		const results = resultsAfter(messages, index);
 		for (const part of partsOf(message.content)) {
-			if (part.type === "text") pushText(blocks, "assistant", part.text ?? "");
+			if (part.type === "text") pushAnswer(blocks, part.text ?? "");
 			if (part.type === "toolCall") {
 				const result = results.get(part.id);
 				const status = result === undefined ? (busy ? "running" : "error") : result.isError === true ? "error" : "done";
@@ -55,7 +63,7 @@ export function chatState(view: ViewLike): ChatState {
 		}
 		if (message.stopReason === "error" && message.errorMessage) blocks.push({ kind: "notice", text: message.errorMessage });
 	});
-	if (live.generation?.message) pushText(blocks, "assistant", textOf(live.generation.message.content));
+	if (live.generation?.message) pushAnswer(blocks, textOf(live.generation.message.content));
 	if (live.generation?.retry) blocks.push({ kind: "notice", text: `Retrying: ${live.generation.retry.error}` });
 	if (!busy && live.runFailure && live.runFailure.reason !== "aborted") {
 		const { reason, detail } = live.runFailure;
@@ -93,8 +101,27 @@ function clip(text: string): string {
 	return text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}\n… ${text.length - OUTPUT_LIMIT} more characters` : text;
 }
 
-function pushText(blocks: Block[], kind: "user" | "assistant", text: string): void {
-	if (text.trim()) blocks.push({ kind, text: text.trim() });
+function pushAnswer(blocks: Block[], text: string): void {
+	if (text.trim()) blocks.push({ kind: "assistant", text: text.trim() });
+}
+
+/** The images in an entry's messages, in the order an ImageRef's index counts them. */
+export function imagesOf(model: readonly unknown[] = []): ImageAttachment[] {
+	return (model as Message[]).flatMap((message) => imageParts(message));
+}
+
+function imageRefs({ id, model = [] }: ViewLike["entries"][number]): [Message, ImageRef[]][] {
+	let index = 0;
+	return (model as Message[]).flatMap((message) => {
+		const refs = imageParts(message).map(() => ({ entryId: id, index: index++ }));
+		return refs.length > 0 ? [[message, refs] as [Message, ImageRef[]]] : [];
+	});
+}
+
+function imageParts({ content }: Message): ImageAttachment[] {
+	return partsOf(content)
+		.filter((part) => part.type === "image")
+		.map(({ mimeType = "", data = "" }) => ({ mimeType, data }));
 }
 
 function partsOf(content: Message["content"]): Part[] {
