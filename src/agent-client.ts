@@ -134,6 +134,11 @@ export class AgentClient {
 		return this.request({ type: "abort", conversationId });
 	}
 
+	/** Takes a change that pi made to a file back out; `changeId` is its NoteChange id. */
+	undo(conversationId: number, changeId: number): Promise<unknown> {
+		return this.request({ type: "undo", conversationId, changeId });
+	}
+
 	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
 		return (await this.request<{ answer: string }>({ type: "quick", text, notePath, model })).answer;
 	}

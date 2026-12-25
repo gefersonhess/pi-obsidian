@@ -50,6 +50,7 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 			runtime.prompt(Number(conversationId), String(text), images as ImageAttachment[] | undefined).then(() => null),
 		image: ({ conversationId, entryId, index }) => runtime.image(Number(conversationId), { entryId: Number(entryId), index: Number(index) }),
 		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
+		undo: ({ conversationId, changeId }) => runtime.undo(Number(conversationId), Number(changeId)).then(() => null),
 		models: async () => ({ models: await runtime.models() }),
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
 		configure: ({ conversationId, model, thinkingLevel }) =>

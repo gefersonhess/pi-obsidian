@@ -21,7 +21,8 @@ import { fitImage } from "@earendil-works/pi-durable/images/fit";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { CodingTools, imageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type ImageAttachment, type ImageRef, type SettingsChange, type TerminalSession } from "../../src/protocol";
-import { chatState, imagesOf, lastAnswer } from "./blocks";
+import { chatState, findChange, imagesOf, lastAnswer } from "./blocks";
+import { recordNoteChanges, undoChange, UndoEntry } from "./note-changes";
 
 const context = BACKGROUND_CONTEXT;
 const WATCH_WINDOW = { min: 200, max: 400 };
@@ -193,6 +194,19 @@ export class AgentRuntime {
 		await (await this.get(id)).abort(context);
 	}
 
+	/** Takes one of the conversation's note changes back out of its file. */
+	async undo(id: number, changeId: number): Promise<void> {
+		const conversation = await this.get(id);
+		const watch = await conversation.watch(context, WATCH_WINDOW);
+		const view = watch.value;
+		await watch.stop();
+		if (chatState(view).busy) throw new Error("pi is still working. Undo when it's done.");
+		const change = findChange(view, changeId);
+		if (!change) throw new Error("That change was already undone.");
+		await undoChange(this.options.vault, change);
+		await conversation.commit((tx) => tx.appendEntry(UndoEntry, conversation.id, { data: { changeId } }), context);
+	}
+
 	/** Runs `text` in a conversation that is thrown away afterwards, and returns its answer. */
 	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
 		const scratch = await openWorkspace(this.options, new MemoryStorage());
@@ -303,7 +317,7 @@ export class AgentRuntime {
 
 async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise<Workspace> {
 	const registry = createRegistry();
-	const extensions = [CodingTools, ...(options.extensions ?? [])];
+	const extensions = [CodingTools, ...(options.extensions ?? []), recordNoteChanges(options.vault)];
 	for (const extension of extensions) registry.install(extension);
 	const harness = await Harness.open(
 		storage,

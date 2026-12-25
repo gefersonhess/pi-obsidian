@@ -225,7 +225,7 @@ describe("AgentRuntime", () => {
 		const imported = await runtime.importSession(exported.path, "Other.md");
 		expect(imported).not.toBe(id);
 		const state = await settledState(runtime, imported, () => runtime.prompt(imported, "do you remember?"));
-		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "do you remember?", "I remember: yes"]);
+		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "plan.md", "do you remember?", "I remember: yes"]);
 	});
 
 	it("rewrites a passage as asked and answers with only the new text", async () => {
@@ -325,7 +325,7 @@ describe("AgentRuntime", () => {
 
 		expect(await readFile(join(vault, "Inbox/todo.md"), "utf8")).toBe("- milk");
 		expect(state.blocks).toContainEqual(expect.objectContaining({ kind: "tool", text: "write Inbox/todo.md", status: "done" }));
-		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "Wrote it" });
+		expect(state.blocks).toContainEqual({ kind: "assistant", text: "Wrote it" });
 	});
 
 	it("returns a quick prompt's answer after acting on the vault", async () => {
