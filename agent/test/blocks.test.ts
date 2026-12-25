@@ -4,9 +4,9 @@ import { chatState } from "../src/blocks";
 describe("chatState mode", () => {
 	it("shows the last mode pi-modes recorded", () => {
 		const entries = [
-			{ kind: "piext.pi-mode", data: { mode: "ask" } },
-			{ kind: "pi.message", model: [{ role: "user", content: "hi" }] },
-			{ kind: "piext.pi-mode", data: { mode: "build" } },
+			{ id: 1, kind: "piext.pi-mode", data: { mode: "ask" } },
+			{ id: 2, kind: "pi.message", model: [{ role: "user", content: "hi" }] },
+			{ id: 3, kind: "piext.pi-mode", data: { mode: "build" } },
 		];
 		expect(chatState({ entries, docs: {} }).mode).toBe("build");
 	});

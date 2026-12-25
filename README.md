@@ -62,6 +62,9 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Review and undo**: under each answer, the chat lists the files pi changed. Click one to see its diff, or *Undo* to
+  take pi's change back out. What you wrote elsewhere in the note since stays; if you edited the same lines, nothing is
+  changed and the chat says so. Undoing a note pi created deletes it.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*
   command, or the trash icon in *Browse all conversations*. Each asks first.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a
@@ -77,6 +80,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   [pi-ask](https://www.npmjs.com/package/@pedro_klein/pi-ask). A pi plugin that also registers `ask_user`
   (and its slash commands) is left out of the chat, since its form is a terminal component; the helper log says so.
 - pi's own built-in system prompt text is not used; pi-durable writes its own around the sections above. Extensions can't register OAuth providers or virtual models; the rest of such an extension still loads.
+- The list of changed files covers pi's `write` and `edit` tools in the chat. Changes made through `bash`, by a pi plugin's own
+  tools or by a quick prompt aren't listed and can't be undone there.
 - Project-local `.pi/extensions` in the vault are not loaded.
 - pi-durable and the adapter are both marked experimental, so the helper pins exact versions.
 
