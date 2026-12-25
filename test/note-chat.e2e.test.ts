@@ -171,12 +171,15 @@ it("runs a conversation on the model picked for it, before and after it starts",
 	expect(chat.pending).toEqual({ model: "fake/fake-2" });
 	await chat.send("which model first");
 	await settle(chat, "model fake-2");
-	expect(chat.settings).toMatchObject({ model: "fake/fake-2", thinkingLevel: "off" });
+	expect(chat.settings).toMatchObject({ model: "fake/fake-2", thinkingLevel: "medium" });
+	expect(pi.requests.at(-1)).toMatchObject({ model: "fake-2", reasoning_effort: "medium" });
 
 	await chat.choose({ model: "fake/fake-1" });
 	expect(chat.settings?.model).toBe("fake/fake-1");
 	await chat.send("which model now");
 	await expect.poll(() => chat.state.blocks.filter((b) => b.text === "model fake-1").length, { timeout: 30_000 }).toBe(1);
+	expect(chat.settings?.thinkingLevel).toBe("off");
+	expect(pi.requests.at(-1)).not.toHaveProperty("reasoning_effort");
 	await chat.dispose();
 }, 60_000);
 

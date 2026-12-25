@@ -1,3 +1,5 @@
+export const DEFAULT_THINKING_LEVEL = "medium" as const;
+
 export type Block =
 	| { kind: "user"; text: string }
 	| { kind: "assistant"; text: string }
