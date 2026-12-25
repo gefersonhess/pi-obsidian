@@ -1,3 +1,4 @@
+import { CompactionEntry } from "@earendil-works/pi-durable";
 import type { Block, ChatState } from "../../src/protocol";
 
 interface Part {
@@ -15,6 +16,7 @@ interface Message {
 	errorMessage?: string;
 	toolCallId?: string;
 	isError?: boolean;
+	automatic?: boolean;
 }
 
 interface ViewLike {
@@ -26,6 +28,7 @@ interface Live {
 	run?: unknown;
 	generation?: { message?: Message; retry?: { error: string } };
 	runFailure?: { reason: string; detail?: string };
+	compactions?: { trigger: string }[];
 }
 
 const ARG_PREVIEW = 80;
@@ -37,11 +40,17 @@ export function chatState(view: ViewLike): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
 	const mode = modeOf(view);
-	const messages = view.entries.flatMap((entry) => (entry.kind === "pi.compaction" ? [] : ((entry.model ?? []) as Message[])));
+	const messages = view.entries.flatMap((entry) => {
+		const model = (entry.model ?? []) as Message[];
+		if (entry.kind !== CompactionEntry.kind) return model;
+		const automatic = (entry.data as { reason?: string } | undefined)?.reason !== "manual";
+		return model.map((message) => ({ ...message, role: "summary", automatic }));
+	});
 
 	const blocks: Block[] = [];
 	messages.forEach((message, index) => {
 		if (message.role === "user") pushText(blocks, "user", textOf(message.content));
+		if (message.role === "summary") blocks.push({ kind: "summary", text: summaryOf(textOf(message.content)), automatic: message.automatic === true });
 		if (message.role !== "assistant") return;
 		const results = resultsAfter(messages, index);
 		for (const part of partsOf(message.content)) {
@@ -61,7 +70,18 @@ export function chatState(view: ViewLike): ChatState {
 		const { reason, detail } = live.runFailure;
 		blocks.push({ kind: "notice", text: detail ? `${reason}: ${detail}` : reason });
 	}
-	return { blocks, busy, ...(mode && { mode }) };
+	const summarizing = summarizingOf(live);
+	return { blocks, busy, ...(mode && { mode }), ...(summarizing && { summarizing }) };
+}
+
+function summarizingOf({ compactions = [] }: Live): ChatState["summarizing"] {
+	if (compactions.length === 0) return undefined;
+	return compactions.some((compaction) => compaction.trigger === "manual") ? "manual" : "automatic";
+}
+
+/** pi-durable wraps the summary in a note to the model. */
+function summaryOf(text: string): string {
+	return /<summary>\n([\s\S]*)\n<\/summary>$/.exec(text)?.[1] ?? text;
 }
 
 /** The workflow mode the pi-modes extension last recorded, such as `build`. */

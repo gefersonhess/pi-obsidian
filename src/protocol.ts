@@ -4,11 +4,17 @@ export type Block =
 	| { kind: "user"; text: string }
 	| { kind: "assistant"; text: string }
 	| { kind: "tool"; text: string; status: "running" | "done" | "error"; args: string; output?: string }
-	| { kind: "notice"; text: string };
+	| { kind: "notice"; text: string }
+	/** Where pi replaced the messages before with a summary; `automatic` when the user did not ask for it. */
+	| { kind: "summary"; text: string; automatic: boolean };
 
 export interface ChatState {
 	blocks: Block[];
 	busy: boolean;
+	/** Set while pi summarizes earlier messages; `manual` when the user asked, and then aborting cancels it. */
+	summarizing?: "manual" | "automatic";
+	/** Roughly how much of the model's context the conversation takes; absent while it is empty. */
+	contextTokens?: number;
 	/** The pi-modes workflow mode, such as `build`; absent when the extension isn't installed. */
 	mode?: string;
 }
@@ -62,7 +68,12 @@ export interface ConversationSettings {
 	model: string | null;
 	thinkingLevel: string;
 	thinkingLevels: string[];
+	/** How many tokens the model can hold; absent when unknown. */
+	contextWindow?: number;
 }
+
+/** How a /compact ended; `nothing` when the conversation is too short to have messages worth summarizing. */
+export type CompactResult = "done" | "nothing" | "cancelled";
 
 export interface SettingsChange {
 	model?: string;

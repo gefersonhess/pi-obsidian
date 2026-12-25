@@ -46,6 +46,9 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 		},
 		prompt: ({ conversationId, text }) => runtime.prompt(Number(conversationId), String(text)).then(() => null),
 		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
+		compact: async ({ conversationId, instructions }) => ({
+			result: await runtime.compact(Number(conversationId), instructions as string | undefined),
+		}),
 		models: async () => ({ models: await runtime.models() }),
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
 		configure: ({ conversationId, model, thinkingLevel }) =>

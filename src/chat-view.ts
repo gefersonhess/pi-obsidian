@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
 import { ChoiceModal } from "./choice-modal";
-import { DEFAULT_THINKING_LEVEL, type Block } from "./protocol";
+import { DEFAULT_THINKING_LEVEL, type Block, type ChatState } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
@@ -18,11 +18,12 @@ export class ChatView extends ItemView {
 	private messagesEl!: HTMLElement;
 	private trailerEl!: HTMLElement;
 	private rendered: { key: string; el: HTMLElement }[] = [];
-	private openTools = new Set<number>();
+	private openDetails = new Set<number>();
 	private shownConversation: number | undefined;
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
+	private contextEl!: HTMLElement;
 	private menuEl!: HTMLElement;
 	private ready: ReadyInfo | undefined;
 	private models: string[] = [];
@@ -58,7 +59,9 @@ export class ChatView extends ItemView {
 		root.addClass("pi-agent");
 
 		const header = root.createDiv("pi-agent-header");
-		this.noteNameEl = header.createDiv("pi-agent-note");
+		const top = header.createDiv("pi-agent-top-row");
+		this.noteNameEl = top.createDiv("pi-agent-note");
+		this.contextEl = top.createSpan("pi-agent-context");
 		const row = header.createDiv("pi-agent-title-row");
 		this.pickerEl = row.createEl("button", { cls: "pi-agent-picker", attr: { "aria-label": "Switch conversation" } });
 		this.pickerEl.onclick = (event) => this.openPicker(event);
@@ -103,7 +106,7 @@ export class ChatView extends ItemView {
 				event.preventDefault();
 				void this.send();
 			}
-			if (event.key === "Escape" && this.chat.state.busy) {
+			if (event.key === "Escape" && (this.chat.state.busy || this.chat.state.summarizing === "manual")) {
 				event.preventDefault();
 				void this.chat.stop();
 			}
@@ -191,14 +194,25 @@ export class ChatView extends ItemView {
 			new Notice(command === "new" ? "pi: pick /new from the menu." : `pi: no ${command === "model" ? "model" : "thinking level"} matches "${text.slice(command.length + 2)}".`);
 			return;
 		}
+		const compact = /^\/compact(?:\s+([\s\S]+))?$/.exec(text);
 		this.inputEl.value = "";
 		this.fitInput();
+		if (compact) return this.compact(compact[1]);
 		try {
 			await this.chat.send(text);
 		} catch (error) {
 			this.inputEl.value = text;
 			this.fitInput();
 			new Notice(`pi: ${(error as Error).message}`);
+		}
+	}
+
+	private async compact(instructions?: string): Promise<void> {
+		try {
+			const result = await this.chat.compact(instructions);
+			if (result === "nothing") new Notice("pi: nothing to summarize yet. The latest messages, about 20,000 tokens, always stay as they are.");
+		} catch (error) {
+			new Notice(`pi: couldn't summarize: ${(error as Error).message}`);
 		}
 	}
 
@@ -264,6 +278,7 @@ export class ChatView extends ItemView {
 		try {
 			if (action.kind === "model") await this.chat.choose({ model: action.model });
 			else if (action.kind === "thinking") await this.chat.choose({ thinkingLevel: action.level });
+			else if (action.kind === "compact") void this.compact();
 			else await this.chat.startNew();
 		} catch (error) {
 			new Notice(`pi: ${(error as Error).message}`);
@@ -328,7 +343,21 @@ export class ChatView extends ItemView {
 		this.sendEl.setText(state.busy ? "Stop" : "Send");
 		this.sendEl.toggleClass("is-busy", state.busy);
 		this.renderStatus();
-		this.renderMessages(state.blocks, state.busy);
+		this.renderContext();
+		this.renderMessages(state);
+	}
+
+	private renderContext(): void {
+		const tokens = this.chat.state.contextTokens;
+		const contextWindow = this.chat.settings?.contextWindow;
+		this.contextEl.empty();
+		if (tokens === undefined) return;
+		const used = tokens.toLocaleString();
+		this.contextEl.setText(contextWindow ? `${Math.min(100, Math.ceil((tokens / contextWindow) * 100))}% context` : `${used} tokens`);
+		this.contextEl.setAttr(
+			"aria-label",
+			`About ${used}${contextWindow ? ` of ${contextWindow.toLocaleString()}` : ""} tokens used. pi summarizes earlier messages when it runs short; /compact does it now.`,
+		);
 	}
 
 	private renderStatus(): void {
@@ -405,12 +434,12 @@ export class ChatView extends ItemView {
 		menu.showAtMouseEvent(event);
 	}
 
-	private renderMessages(blocks: Block[], busy: boolean): void {
+	private renderMessages({ blocks, busy, summarizing }: ChatState): void {
 		const el = this.messagesEl;
 		const switched = this.shownConversation !== this.chat.conversationId;
 		if (switched) {
 			this.shownConversation = this.chat.conversationId;
-			this.openTools.clear();
+			this.openDetails.clear();
 		}
 		const atBottom = switched || el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 		blocks.forEach((block, index) => {
@@ -426,10 +455,12 @@ export class ChatView extends ItemView {
 
 		this.trailerEl.empty();
 		this.trailerEl.className = "pi-agent-trailer";
-		if (busy) {
+		if (busy || summarizing) {
+			const doing = [busy && "working", summarizing && "summarizing earlier messages"].filter(Boolean).join(" and ");
+			const hint = busy ? " · Esc to stop" : summarizing === "manual" ? " · Esc to cancel" : "";
 			this.trailerEl.addClass("pi-agent-working");
 			this.trailerEl.createSpan({ cls: "pi-agent-dots" });
-			this.trailerEl.createSpan({ text: "pi is working · Esc to stop" });
+			this.trailerEl.createSpan({ text: `pi is ${doing}${hint}` });
 		} else if (blocks.length === 0) {
 			this.trailerEl.addClass("pi-agent-empty");
 			this.trailerEl.createDiv({ text: `Ask about ${this.chat.notePath ? "this note" : "your vault"}.` });
@@ -442,8 +473,8 @@ export class ChatView extends ItemView {
 		if (block.kind === "user") return createDiv({ cls: "pi-agent-user", text: block.text });
 		if (block.kind === "tool") {
 			const el = createEl("details", { cls: `pi-agent-tool is-${block.status}` });
-			el.open = this.openTools.has(index);
-			el.ontoggle = () => (el.open ? this.openTools.add(index) : this.openTools.delete(index));
+			el.open = this.openDetails.has(index);
+			el.ontoggle = () => (el.open ? this.openDetails.add(index) : this.openDetails.delete(index));
 			const summary = el.createEl("summary", { attr: { "aria-label": "Show the call's arguments and output" } });
 			setIcon(summary.createSpan("pi-agent-tool-icon"), toolIcon[block.status]);
 			const [name, ...args] = block.text.split(" ");
@@ -453,6 +484,17 @@ export class ChatView extends ItemView {
 			el.createEl("pre", { text: block.args });
 			el.createDiv({ cls: "pi-agent-tool-label", text: block.status === "running" ? "Running…" : "Output" });
 			if (block.output) el.createEl("pre", { text: block.output });
+			return el;
+		}
+		if (block.kind === "summary") {
+			const el = createEl("details", { cls: "pi-agent-summary" });
+			el.open = this.openDetails.has(index);
+			el.ontoggle = () => (el.open ? this.openDetails.add(index) : this.openDetails.delete(index));
+			el.createEl("summary", {
+				text: `Earlier messages summarized${block.automatic ? " automatically" : ""}`,
+				attr: { "aria-label": "Show the summary pi continues from" },
+			});
+			void MarkdownRenderer.render(this.app, block.text, el.createDiv("pi-agent-markdown markdown-rendered"), this.chat.notePath ?? "", this);
 			return el;
 		}
 		if (block.kind === "notice") {

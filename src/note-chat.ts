@@ -1,4 +1,4 @@
-import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
+import type { ChatState, CompactResult, ConversationSettings, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
@@ -6,6 +6,7 @@ export interface AgentPort {
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
 	prompt(conversationId: number, text: string): Promise<unknown>;
 	abort(conversationId: number): Promise<unknown>;
+	compact(conversationId: number, instructions?: string): Promise<CompactResult>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
 }
@@ -106,6 +107,13 @@ export class NoteChat {
 
 	async stop(): Promise<void> {
 		if (this.conversationId !== undefined) await this.agent.abort(this.conversationId);
+	}
+
+	/** Summarizes the conversation's earlier messages, keeping what `instructions` ask for. */
+	async compact(instructions?: string): Promise<CompactResult> {
+		if (this.conversationId === undefined) return "nothing";
+		if (this.state.summarizing) throw new Error("already summarizing this conversation.");
+		return this.agent.compact(this.conversationId, instructions);
 	}
 
 	async dispose(): Promise<void> {

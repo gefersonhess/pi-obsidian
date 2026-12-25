@@ -1,6 +1,8 @@
 .pi-agent { display: flex; flex-direction: column; height: 100%; padding: 0; }
 .pi-agent-header { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--background-modifier-border); }
-.pi-agent-note { color: var(--text-faint); font-size: var(--font-ui-smaller); text-transform: uppercase; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-top-row { display: flex; align-items: baseline; gap: 8px; }
+.pi-agent-context { flex-shrink: 0; margin-left: auto; color: var(--text-muted); font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums; }
+.pi-agent-note { min-width: 0; color: var(--text-faint); font-size: var(--font-ui-smaller); text-transform: uppercase; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-title-row { display: flex; align-items: center; gap: 4px; }
 .pi-agent button.pi-agent-picker { flex: 1; min-width: 0; justify-content: flex-start; background: transparent; box-shadow: none; padding: 4px 6px; margin-left: -6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent button.pi-agent-picker:hover { background: var(--background-modifier-hover); }
@@ -27,6 +29,12 @@
 .pi-agent-tool[open] { padding-bottom: 6px; }
 .pi-agent-tool-label { margin: 6px 0 2px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--font-ui-smaller); }
 .pi-agent-tool pre { margin: 0; padding: 6px 8px; max-height: 240px; overflow: auto; background: var(--code-background); border-radius: var(--radius-s); font-family: var(--font-monospace); font-size: var(--font-ui-smaller); color: var(--text-normal); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.pi-agent-summary { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.pi-agent-summary summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }
+.pi-agent-summary summary::-webkit-details-marker { display: none; }
+.pi-agent-summary summary::before, .pi-agent-summary summary::after { content: ""; flex: 1; border-top: 1px solid var(--background-modifier-border); }
+.pi-agent-summary summary:hover { color: var(--text-normal); }
+.pi-agent-summary .pi-agent-markdown { margin-top: 8px; padding: 8px 10px; max-height: 320px; overflow-y: auto; background: var(--background-secondary-alt); border-radius: var(--radius-s); }
 .pi-agent-tool-icon { display: flex; flex-shrink: 0; }
 .pi-agent-tool-icon svg { width: 14px; height: 14px; }
 .pi-agent-tool.is-running .pi-agent-tool-icon svg { animation: pi-agent-spin 1s linear infinite; }
@@ -40,8 +48,8 @@
 .pi-agent-slash.is-open { display: block; }
 .pi-agent-slash-item { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: var(--radius-s); cursor: pointer; }
 .pi-agent-slash-item.is-selected, .pi-agent-slash-item:hover { background: var(--background-modifier-hover); }
-.pi-agent-slash-label { font-family: var(--font-monospace); font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-left: auto; white-space: nowrap; }
+.pi-agent-slash-label { flex-shrink: 0; max-width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-composer { position: relative; padding: 12px; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 8px; }
 .pi-agent-composer textarea { resize: none; width: 100%; max-height: 240px; border-radius: var(--radius-m); }
 .pi-agent-footer { display: flex; align-items: center; gap: 8px; }

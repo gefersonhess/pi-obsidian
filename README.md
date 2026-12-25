@@ -62,6 +62,10 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Context use**: the top right of the chat shows how much of the model's context the conversation takes. When it
+  runs short, pi summarizes the earlier messages by itself; `/compact` does it on demand, and
+  `/compact keep the decisions` says what the summary must keep. The chat marks the spot, and a click
+  there shows the summary pi continues from. The summarized messages stay in the chat.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*
   command, or the trash icon in *Browse all conversations*. Each asks first.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a

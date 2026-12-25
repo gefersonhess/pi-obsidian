@@ -11,7 +11,8 @@ export type SlashAction =
 	| { kind: "complete"; text: string }
 	| { kind: "model"; model: string }
 	| { kind: "thinking"; level: string }
-	| { kind: "new" };
+	| { kind: "new" }
+	| { kind: "compact" };
 
 export interface SlashItem {
 	label: string;
@@ -40,6 +41,7 @@ function commands(sources: SlashSources): SlashItem[] {
 		{ label: "/model", detail: "Switch this conversation's model", action: { kind: "complete", text: "/model " } },
 		{ label: "/thinking", detail: "Set the thinking level", action: { kind: "complete", text: "/thinking " } },
 		{ label: "/new", detail: "Start a new conversation in this note", action: { kind: "new" } },
+		{ label: "/compact", detail: "Summarize earlier messages to free context", action: { kind: "compact" } },
 		...sources.skills.map((name): SlashItem => ({ label: `/skill:${name}`, detail: "skill", action: { kind: "complete", text: `/skill:${name} ` } })),
 		...sources.prompts.map((name): SlashItem => ({ label: `/${name}`, detail: "prompt template", action: { kind: "complete", text: `/${name} ` } })),
 		...(sources.commands ?? []).map(({ name, description }): SlashItem => ({ label: `/${name}`, detail: description || "plugin command", action: { kind: "complete", text: `/${name} ` } })),

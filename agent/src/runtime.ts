@@ -14,10 +14,11 @@ import {
 	UserEntry,
 } from "@earendil-works/pi-durable";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type SettingsChange, type TerminalSession } from "../../src/protocol";
+import { DEFAULT_THINKING_LEVEL, type ChatState, type CompactResult, type ConversationSettings, type SettingsChange, type TerminalSession } from "../../src/protocol";
 import { chatState, lastAnswer } from "./blocks";
 
 const context = BACKGROUND_CONTEXT;
@@ -91,10 +92,21 @@ export class AgentRuntime {
 	}
 
 	async watch(id: number, listener: (state: ChatState) => void): Promise<() => Promise<void>> {
-		const watch = await (await this.get(id)).watch(context, WATCH_WINDOW);
-		listener(chatState(watch.value));
+		const conversation = await this.get(id);
+		const watch = await conversation.watch(context, WATCH_WINDOW);
+		let measuredAt: number | undefined;
+		let contextTokens = 0;
+		const report = async (view: typeof watch.value) => {
+			const tail = view.entries.at(-1)?.id;
+			if (tail !== measuredAt) {
+				contextTokens = estimateContextTokens((await conversation.context(context)).messages).tokens;
+				measuredAt = tail;
+			}
+			listener({ ...chatState(view), ...(contextTokens > 0 && { contextTokens }) });
+		};
+		await report(watch.value);
 		watch.start(async (call) => {
-			if (call.kind === "value") listener(chatState(call.value));
+			if (call.kind === "value") await report(call.value);
 		});
 		return async () => {
 			await watch.stop();
@@ -106,6 +118,18 @@ export class AgentRuntime {
 		const extensions = await this.extensions(this.main, conversation);
 		const content = await this.input(extensions, text);
 		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
+	}
+
+	/** Replaces the earlier messages pi works from with a summary, which keeps what `instructions` ask for. */
+	async compact(id: number, instructions?: string): Promise<CompactResult> {
+		const conversation = await this.get(id);
+		await this.extensions(this.main, conversation);
+		const task = await conversation.compact(instructions, context);
+		const { outcome } = (await this.main.harness.waitForTask(task, context)).state;
+		if (outcome.status === "aborted") return "cancelled";
+		if (outcome.status === "orphaned") throw new Error(outcome.reason);
+		if (outcome.status !== "completed") throw new Error(outcome.error.message);
+		return outcome.result.submissionId === undefined ? "nothing" : "done";
 	}
 
 	/** pi sessions started in the vault, as from pi in the terminal, newest first. */
@@ -161,6 +185,7 @@ export class AgentRuntime {
 			model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : null,
 			thinkingLevel: model ? clampThinkingLevel(model, agent.thinkingLevel) : agent.thinkingLevel,
 			thinkingLevels: model ? getSupportedThinkingLevels(model) : [agent.thinkingLevel],
+			...(model && model.contextWindow > 0 && { contextWindow: model.contextWindow }),
 		};
 	}
 
