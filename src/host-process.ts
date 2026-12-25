@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { splitLines } from "./lines";
 
 export interface HostProcessOptions {
 	command: string;
@@ -22,7 +23,6 @@ export class HostProcess {
 	private readonly listeners = new Set<(record: HostRecord) => void>();
 	private readonly exited: Promise<void>;
 	private nextId = 0;
-	private buffer = "";
 	private stderr = "";
 	private exitError: Error | undefined;
 
@@ -33,7 +33,7 @@ export class HostProcess {
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		this.child.stdout!.setEncoding("utf8");
-		this.child.stdout!.on("data", (chunk: string) => this.read(chunk));
+		this.child.stdout!.on("data", splitLines((line) => line.trim() && this.dispatch(line)));
 		this.child.stderr!.setEncoding("utf8");
 		this.child.stderr!.on("data", (chunk: string) => {
 			this.stderr = (this.stderr + chunk).slice(-4000);
@@ -86,17 +86,6 @@ export class HostProcess {
 		const timer = setTimeout(() => this.child.kill("SIGTERM"), SHUTDOWN_GRACE_MS);
 		await this.exited;
 		clearTimeout(timer);
-	}
-
-	// Records are framed on LF only; JSON strings may contain U+2028/U+2029, which readline would split on.
-	private read(chunk: string): void {
-		this.buffer += chunk;
-		let newline: number;
-		while ((newline = this.buffer.indexOf("\n")) !== -1) {
-			const line = this.buffer.slice(0, newline).replace(/\r$/, "");
-			this.buffer = this.buffer.slice(newline + 1);
-			if (line.trim()) this.dispatch(line);
-		}
 	}
 
 	private dispatch(line: string): void {

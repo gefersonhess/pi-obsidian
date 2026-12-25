@@ -1,4 +1,6 @@
 import type { Readable, Writable } from "node:stream";
+import { splitLines } from "../../src/lines";
+import type { ImageAttachment } from "../../src/protocol";
 import type { AgentRuntime } from "./runtime";
 
 type Request = { id: string; type: string; [key: string]: unknown };
@@ -44,8 +46,11 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 			await stop?.();
 			return null;
 		},
-		prompt: ({ conversationId, text }) => runtime.prompt(Number(conversationId), String(text)).then(() => null),
+		prompt: ({ conversationId, text, images }) =>
+			runtime.prompt(Number(conversationId), String(text), images as ImageAttachment[] | undefined).then(() => null),
+		image: ({ conversationId, entryId, index }) => runtime.image(Number(conversationId), { entryId: Number(entryId), index: Number(index) }),
 		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
+		undo: ({ conversationId, changeId }) => runtime.undo(Number(conversationId), Number(changeId)).then(() => null),
 		models: async () => ({ models: await runtime.models() }),
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),
 		configure: ({ conversationId, model, thinkingLevel }) =>
@@ -76,22 +81,18 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 	};
 
 	return new Promise((resolve) => {
-		let buffer = "";
 		input.setEncoding("utf8");
-		input.on("data", (chunk: string) => {
-			buffer += chunk;
-			let newline: number;
-			while ((newline = buffer.indexOf("\n")) !== -1) {
-				const line = buffer.slice(0, newline).trim();
-				buffer = buffer.slice(newline + 1);
-				if (!line) continue;
+		input.on(
+			"data",
+			splitLines((line) => {
+				if (!line.trim()) return;
 				try {
 					void handle(JSON.parse(line) as Request);
 				} catch {
 					send({ type: "response", success: false, error: "Malformed request" });
 				}
-			}
-		});
+			}),
+		);
 		input.on("end", async () => {
 			await Promise.all([...watches.values()].map((stop) => stop()));
 			resolve();

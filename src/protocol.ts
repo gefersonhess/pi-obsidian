@@ -1,10 +1,38 @@
 export const DEFAULT_THINKING_LEVEL = "medium" as const;
 
+/** An image sent with a message; `data` is base64. */
+export interface ImageAttachment {
+	mimeType: string;
+	data: string;
+}
+
+/** Where a conversation keeps a sent image. Chat states carry this instead of the image, since they are resent on every token. */
+export interface ImageRef {
+	entryId: number;
+	index: number;
+}
+
 export type Block =
-	| { kind: "user"; text: string }
+	| { kind: "user"; text: string; images?: ImageRef[] }
 	| { kind: "assistant"; text: string }
 	| { kind: "tool"; text: string; status: "running" | "done" | "error"; args: string; output?: string }
-	| { kind: "notice"; text: string };
+	| { kind: "notice"; text: string }
+	| { kind: "changes"; text: string; changes: NoteChange[] };
+
+/** What one answer changed in one file with pi's write and edit tools. */
+export interface NoteChange {
+	id: number;
+	/** Relative to the vault, or absolute for a file outside it. */
+	path: string;
+	created: boolean;
+	undone: boolean;
+	added: number;
+	removed: number;
+	/** Lines starting with "+", "-" or " "; "@" alone separates parts of the file. */
+	diff: string[];
+	/** How many more lines the diff has. */
+	hiddenLines: number;
+}
 
 export interface ChatState {
 	blocks: Block[];

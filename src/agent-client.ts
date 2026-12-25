@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import type { ChatState, ConversationSettings, DialogRequest, SettingsChange, TerminalSession } from "./protocol";
+import type { ChatState, ConversationSettings, DialogRequest, ImageAttachment, ImageRef, SettingsChange, TerminalSession } from "./protocol";
 import { HostProcess, type HostRecord } from "./host-process";
 
 declare const AGENT_FILES: Record<string, string>;
@@ -122,12 +122,21 @@ export class AgentClient {
 		};
 	}
 
-	prompt(conversationId: number, text: string): Promise<unknown> {
-		return this.request({ type: "prompt", conversationId, text });
+	prompt(conversationId: number, text: string, images: ImageAttachment[] = []): Promise<unknown> {
+		return this.request({ type: "prompt", conversationId, text, images });
+	}
+
+	image(conversationId: number, ref: ImageRef): Promise<ImageAttachment> {
+		return this.request({ type: "image", conversationId, ...ref });
 	}
 
 	abort(conversationId: number): Promise<unknown> {
 		return this.request({ type: "abort", conversationId });
+	}
+
+	/** Takes a change that pi made to a file back out; `changeId` is its NoteChange id. */
+	undo(conversationId: number, changeId: number): Promise<unknown> {
+		return this.request({ type: "undo", conversationId, changeId });
 	}
 
 	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
