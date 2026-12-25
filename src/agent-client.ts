@@ -126,6 +126,11 @@ export class AgentClient {
 		return this.request({ type: "prompt", conversationId, text });
 	}
 
+	/** Takes a queued message back; false when pi already started on it. */
+	async unqueue(conversationId: number, messageId: number): Promise<boolean> {
+		return (await this.request<{ withdrawn: boolean }>({ type: "unqueue", conversationId, messageId })).withdrawn;
+	}
+
 	abort(conversationId: number): Promise<unknown> {
 		return this.request({ type: "abort", conversationId });
 	}

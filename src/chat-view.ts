@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
 import { ChoiceModal } from "./choice-modal";
-import { DEFAULT_THINKING_LEVEL, type Block } from "./protocol";
+import { DEFAULT_THINKING_LEVEL, type Block, type QueuedMessage } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
@@ -17,6 +17,8 @@ export class ChatView extends ItemView {
 	private pickerEl!: HTMLButtonElement;
 	private messagesEl!: HTMLElement;
 	private trailerEl!: HTMLElement;
+	private queueEl!: HTMLElement;
+	private renderedQueue = "[]";
 	private rendered: { key: string; el: HTMLElement }[] = [];
 	private openTools = new Set<number>();
 	private shownConversation: number | undefined;
@@ -70,6 +72,8 @@ export class ChatView extends ItemView {
 		this.trailerEl = this.messagesEl.createDiv("pi-agent-trailer");
 		this.messagesEl.onclick = (event) => this.followLink(event);
 
+		this.queueEl = root.createDiv({ cls: "pi-agent-queue", attr: { "aria-label": "Queued messages" } });
+
 		const composer = root.createDiv("pi-agent-composer");
 		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
 		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
@@ -105,13 +109,13 @@ export class ChatView extends ItemView {
 			}
 			if (event.key === "Escape" && this.chat.state.busy) {
 				event.preventDefault();
-				void this.chat.stop();
+				void this.stop();
 			}
 		};
 		const footer = composer.createDiv("pi-agent-footer");
 		this.statusEl = footer.createSpan("pi-agent-status");
 		this.sendEl = footer.createEl("button", { cls: "mod-cta pi-agent-send" });
-		this.sendEl.onclick = () => void (this.chat.state.busy ? this.chat.stop() : this.send());
+		this.sendEl.onclick = () => void (this.chat.state.busy ? this.stop() : this.send());
 
 		this.register(this.plugin.agent.onStatus((id) => id === this.chat.conversationId && this.render()));
 		this.render();
@@ -200,6 +204,29 @@ export class ChatView extends ItemView {
 			this.fitInput();
 			new Notice(`pi: ${(error as Error).message}`);
 		}
+	}
+
+	private async stop(): Promise<void> {
+		try {
+			this.returnToInput(await this.chat.stop());
+		} catch (error) {
+			new Notice(`pi: ${(error as Error).message}`);
+		}
+	}
+
+	private async takeBack(message: QueuedMessage): Promise<void> {
+		try {
+			if (await this.chat.takeBack(message)) this.returnToInput([message.text]);
+			else new Notice("pi already started on that message.");
+		} catch (error) {
+			new Notice(`pi: ${(error as Error).message}`);
+		}
+	}
+
+	private returnToInput(messages: string[]): void {
+		if (messages.length === 0) return;
+		const text = messages.join("\n\n");
+		this.prefill(this.inputEl.value ? `${text}\n\n` : text);
 	}
 
 	private fitInput(): void {
@@ -329,6 +356,25 @@ export class ChatView extends ItemView {
 		this.sendEl.toggleClass("is-busy", state.busy);
 		this.renderStatus();
 		this.renderMessages(state.blocks, state.busy);
+		this.renderQueue(state.queued);
+	}
+
+	private renderQueue(queued: QueuedMessage[]): void {
+		const key = JSON.stringify(queued);
+		if (key === this.renderedQueue) return;
+		this.renderedQueue = key;
+		const messages = this.messagesEl;
+		const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48;
+		this.queueEl.empty();
+		for (const message of queued) {
+			const row = this.queueEl.createDiv("pi-agent-queued");
+			row.createSpan({ cls: "pi-agent-queued-label", text: "Queued" });
+			row.createSpan({ cls: "pi-agent-queued-text", text: message.text, attr: { title: message.text } });
+			const back = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Take back" } });
+			setIcon(back, "x");
+			back.onclick = () => void this.takeBack(message);
+		}
+		if (atBottom) messages.scrollTop = messages.scrollHeight;
 	}
 
 	private renderStatus(): void {

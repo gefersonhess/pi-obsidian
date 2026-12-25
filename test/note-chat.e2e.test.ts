@@ -8,12 +8,14 @@ import { SessionIndex, type SessionRecord } from "../src/session-index";
 import { fakePi, lastRole, lastUserText, type FakePi } from "./fake-pi";
 
 let pi: FakePi;
+let finishSlowAnswer: () => void;
 let records: SessionRecord[];
 const clients: AgentClient[] = [];
 
 beforeAll(async () => {
-	pi = await fakePi((body) => {
+	pi = await fakePi(async (body) => {
 		const asked = lastUserText(body);
+		if (asked.includes("take your time")) await new Promise<void>((resolve) => (finishSlowAnswer = resolve));
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
 		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
 		if (asked.includes("ask me") && lastRole(body) !== "tool") return { toolCall: "confirm_edit" };
@@ -260,5 +262,24 @@ it("opens the picked conversation even while its note is still loading its lates
 
 	expect(chat.current?.conversationId).toBe(older.conversationId);
 	await settle(chat, "answer to: older question");
+	await chat.dispose();
+}, 60_000);
+
+it("takes back one queued message, and the rest when pi is stopped", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Queue.md");
+	await chat.send("take your time");
+	await chat.send("one");
+	await chat.send("two");
+	await chat.send("three");
+	await expect.poll(() => chat.state.queued.map((message) => message.text), { timeout: 30_000 }).toEqual(["one", "two", "three"]);
+
+	expect(await chat.takeBack(chat.state.queued[1]!)).toBe(true);
+	await expect.poll(() => chat.state.queued.map((message) => message.text)).toEqual(["one", "three"]);
+	expect(await chat.stop()).toEqual(["one", "three"]);
+
+	await expect.poll(() => chat.state).toMatchObject({ busy: false, queued: [] });
+	expect(texts(chat.state)).toEqual(["take your time"]);
+	finishSlowAnswer();
 	await chat.dispose();
 }, 60_000);

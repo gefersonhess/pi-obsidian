@@ -62,6 +62,9 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   Names start with the note's name (`Note: first message`), and follow the note when you rename it.
 - **Workflow mode**: with pi-modes installed, the status line shows the conversation's mode (ask,
   brainstorm, plan, build…) once pi has started on it; click it to switch.
+- **Queued messages**: a message sent while pi is working waits above the message box, marked *Queued*,
+  and pi gets it when the current answer is done. Its **×** takes it back into the message box, and
+  stopping pi takes back all of them.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*
   command, or the trash icon in *Browse all conversations*. Each asks first.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a

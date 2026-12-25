@@ -45,6 +45,7 @@ export function serve(runtime: AgentRuntime, input: Readable, output: Writable, 
 			return null;
 		},
 		prompt: ({ conversationId, text }) => runtime.prompt(Number(conversationId), String(text)).then(() => null),
+		unqueue: async ({ conversationId, messageId }) => ({ withdrawn: await runtime.unqueue(Number(conversationId), Number(messageId)) }),
 		abort: ({ conversationId }) => runtime.abort(Number(conversationId)).then(() => null),
 		models: async () => ({ models: await runtime.models() }),
 		settings: ({ conversationId }) => runtime.settings(Number(conversationId)),

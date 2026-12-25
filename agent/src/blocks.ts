@@ -1,4 +1,4 @@
-import type { Block, ChatState } from "../../src/protocol";
+import type { Block, ChatState, QueuedMessage } from "../../src/protocol";
 
 interface Part {
 	type: string;
@@ -28,12 +28,17 @@ interface Live {
 	runFailure?: { reason: string; detail?: string };
 }
 
+interface Inbox {
+	items: { id: number; mode: string; content?: Message["content"]; entry?: unknown }[];
+}
+
 const ARG_PREVIEW = 80;
 const OUTPUT_LIMIT = 4000;
 /** The entry pi-modes appends on every mode switch; the extension adapter prefixes it with `piext.`. */
 const MODE_ENTRY = "piext.pi-mode";
 
-export function chatState(view: ViewLike): ChatState {
+/** `typed` has the text the user typed for queued messages that were expanded before being sent. */
+export function chatState(view: ViewLike, typed: ReadonlyMap<number, string> = new Map()): ChatState {
 	const live = (view.docs["pi.live"] ?? {}) as Live;
 	const busy = live.run !== undefined;
 	const mode = modeOf(view);
@@ -61,7 +66,14 @@ export function chatState(view: ViewLike): ChatState {
 		const { reason, detail } = live.runFailure;
 		blocks.push({ kind: "notice", text: detail ? `${reason}: ${detail}` : reason });
 	}
-	return { blocks, busy, ...(mode && { mode }) };
+	return { blocks, queued: queuedMessages(view, typed), busy, ...(mode && { mode }) };
+}
+
+function queuedMessages(view: ViewLike, typed: ReadonlyMap<number, string>): QueuedMessage[] {
+	const inbox = view.docs["pi.inbox"] as Inbox | undefined;
+	return (inbox?.items ?? [])
+		.filter((item) => item.mode !== "write" && item.entry === undefined)
+		.map((item) => ({ id: item.id, text: typed.get(item.id) ?? textOf(item.content) }));
 }
 
 /** The workflow mode the pi-modes extension last recorded, such as `build`. */

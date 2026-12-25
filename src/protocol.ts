@@ -6,8 +6,15 @@ export type Block =
 	| { kind: "tool"; text: string; status: "running" | "done" | "error"; args: string; output?: string }
 	| { kind: "notice"; text: string };
 
+/** A message sent while pi was working, waiting for its turn. */
+export interface QueuedMessage {
+	id: number;
+	text: string;
+}
+
 export interface ChatState {
 	blocks: Block[];
+	queued: QueuedMessage[];
 	busy: boolean;
 	/** The pi-modes workflow mode, such as `build`; absent when the extension isn't installed. */
 	mode?: string;

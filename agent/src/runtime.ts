@@ -10,6 +10,7 @@ import {
 	type ModelRef,
 	type Registry,
 	type Storage,
+	type SubmissionId,
 	ToolResultEntry,
 	UserEntry,
 } from "@earendil-works/pi-durable";
@@ -58,6 +59,8 @@ interface Workspace {
 
 export class AgentRuntime {
 	private readonly attached = new Map<number, Promise<AttachedExtensions>>();
+	/** What the user typed for messages whose sent text differs, such as an expanded prompt template. */
+	private readonly typed = new Map<number, string>();
 
 	private constructor(
 		private readonly options: RuntimeOptions,
@@ -92,9 +95,9 @@ export class AgentRuntime {
 
 	async watch(id: number, listener: (state: ChatState) => void): Promise<() => Promise<void>> {
 		const watch = await (await this.get(id)).watch(context, WATCH_WINDOW);
-		listener(chatState(watch.value));
+		listener(chatState(watch.value, this.typed));
 		watch.start(async (call) => {
-			if (call.kind === "value") listener(chatState(call.value));
+			if (call.kind === "value") listener(chatState(call.value, this.typed));
 		});
 		return async () => {
 			await watch.stop();
@@ -105,7 +108,16 @@ export class AgentRuntime {
 		const conversation = await this.get(id);
 		const extensions = await this.extensions(this.main, conversation);
 		const content = await this.input(extensions, text);
-		if (content !== undefined) await conversation.submit({ type: "input", content }, context);
+		if (content === undefined) return;
+		await conversation.commit(async (tx) => {
+			const submission = await conversation.admit(tx, { type: "input", content });
+			if (content !== text) this.typed.set(submission, text);
+		}, context);
+	}
+
+	/** Takes a queued message back; false when pi already started on it. */
+	async unqueue(id: number, messageId: number): Promise<boolean> {
+		return (await this.main.harness.abortSubmission(messageId as SubmissionId, context, id as ConversationId)) === "aborted";
 	}
 
 	/** pi sessions started in the vault, as from pi in the terminal, newest first. */

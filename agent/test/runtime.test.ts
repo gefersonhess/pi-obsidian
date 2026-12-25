@@ -25,7 +25,7 @@ afterEach(async () => {
 	await rm(vault, { recursive: true, force: true });
 });
 
-async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider; storage?: Storage } = {}): Promise<AgentRuntime> {
+async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider; storage?: Storage; expand?: (text: string) => string } = {}): Promise<AgentRuntime> {
 	const sessionDir = join(vault, ".pi-sessions");
 	const models = createModels();
 	models.setProvider(options.provider ?? faux.provider);
@@ -36,6 +36,7 @@ async function open(options: { attach?: AttachExtensions; db?: string; provider?
 		models,
 		model: { provider: model.provider, modelId: model.id },
 		attach: options.attach,
+		expand: options.expand,
 		sessionDir,
 	});
 	opened.push(runtime);
@@ -54,6 +55,17 @@ async function settledState(runtime: AgentRuntime, id: number, send: () => Promi
 	const state = await done;
 	await stop();
 	return state;
+}
+
+/** A response that keeps pi working until `release` is called. */
+function heldAnswer(text: string) {
+	let release!: () => void;
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const answer = async () => {
+		await released;
+		return fauxAssistantMessage(text);
+	};
+	return { answer, release };
 }
 
 describe("AgentRuntime", () => {
@@ -289,6 +301,44 @@ describe("AgentRuntime", () => {
 
 		expect(seen).toHaveLength(1);
 		expect(seen[0]).toContain("rewritten");
+	});
+
+	it("queues messages sent while pi is working, sends them in order, and lets one be taken back", async () => {
+		const { answer, release } = heldAnswer("first done");
+		faux.setResponses([answer, fauxAssistantMessage("third done")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		let state!: ChatState;
+		await runtime.watch(id, (next) => (state = next));
+		await runtime.prompt(id, "first");
+		await runtime.prompt(id, "second");
+		await runtime.prompt(id, "third");
+
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["second", "third"]);
+		expect(state.blocks.map((block) => block.text)).toEqual(["first"]);
+		const second = state.queued[0]!.id;
+		expect(await runtime.unqueue(id, second)).toBe(true);
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["third"]);
+
+		release();
+		await expect.poll(() => state.blocks.map((block) => block.text)).toEqual(["first", "first done", "third", "third done"]);
+		expect(state.queued).toEqual([]);
+		expect(await runtime.unqueue(id, second)).toBe(false);
+	});
+
+	it("shows a queued prompt template as it was typed", async () => {
+		const { answer, release } = heldAnswer("first done");
+		faux.setResponses([answer, (ctx) => fauxAssistantMessage(JSON.stringify(ctx.messages.at(-1)).includes("a long template") ? "expanded" : "typed")]);
+		const runtime = await open({ expand: (text) => text.replace("/template", "a long template") });
+		const id = await runtime.conversation(undefined, "Note.md");
+		let state!: ChatState;
+		await runtime.watch(id, (next) => (state = next));
+		await runtime.prompt(id, "first");
+		await runtime.prompt(id, "/template now");
+
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["/template now"]);
+		release();
+		await expect.poll(() => state.blocks.at(-1)?.text).toBe("expanded");
 	});
 
 	it("reports when its conversations database fails", async () => {

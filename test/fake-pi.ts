@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Answer = { text: string } | { toolCall: string; args?: object };
-export type Reply = (body: Record<string, unknown>) => Answer;
+export type Reply = (body: Record<string, unknown>) => Answer | Promise<Answer>;
 
 export interface FakePi {
 	root: string;
@@ -29,11 +29,11 @@ export async function fakePi(reply: Reply, files: Record<string, string> = {}): 
 	const server: Server = createServer((req, res) => {
 		let body = "";
 		req.on("data", (chunk) => (body += chunk));
-		req.on("end", () => {
+		req.on("end", async () => {
 			const parsed = JSON.parse(body) as Record<string, unknown>;
 			requests.push(parsed);
 			res.writeHead(200, { "content-type": "text/event-stream" });
-			res.end(stream(reply(parsed)));
+			res.end(stream(await reply(parsed)));
 		});
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

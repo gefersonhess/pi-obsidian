@@ -1,16 +1,17 @@
-import type { ChatState, ConversationSettings, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, QueuedMessage, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
 	conversation(conversationId: number | undefined, notePath: string): Promise<number>;
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
 	prompt(conversationId: number, text: string): Promise<unknown>;
+	unqueue(conversationId: number, messageId: number): Promise<boolean>;
 	abort(conversationId: number): Promise<unknown>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
 }
 
-const EMPTY: ChatState = { blocks: [], busy: false };
+const EMPTY: ChatState = { blocks: [], queued: [], busy: false };
 
 /** What the chat sidebar shows: the open note, which of its conversations is selected, and that conversation's state. */
 export class NoteChat {
@@ -104,8 +105,19 @@ export class NoteChat {
 		this.changed();
 	}
 
-	async stop(): Promise<void> {
-		if (this.conversationId !== undefined) await this.agent.abort(this.conversationId);
+	/** Withdraws a queued message; false when pi already started on it. */
+	async takeBack(message: QueuedMessage): Promise<boolean> {
+		return this.conversationId !== undefined && this.agent.unqueue(this.conversationId, message.id);
+	}
+
+	/** Stops pi and returns the queued messages it withdrew, which stopping would otherwise drop. */
+	async stop(): Promise<string[]> {
+		const id = this.conversationId;
+		if (id === undefined) return [];
+		const queued = this.state.queued;
+		const withdrawn = await Promise.all(queued.map((message) => this.agent.unqueue(id, message.id)));
+		await this.agent.abort(id);
+		return queued.filter((_, index) => withdrawn[index]).map((message) => message.text);
 	}
 
 	async dispose(): Promise<void> {
