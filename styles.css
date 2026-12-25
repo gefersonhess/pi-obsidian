@@ -15,6 +15,11 @@
 .pi-agent-dots { width: 8px; height: 8px; border-radius: 50%; background: var(--interactive-accent); animation: pi-agent-pulse 1s ease-in-out infinite; }
 @keyframes pi-agent-pulse { 0%, 100% { opacity: 0.3; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
 .pi-agent-user { align-self: flex-end; max-width: 85%; background: var(--background-modifier-hover); padding: 6px 10px; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-agent-queue { display: flex; flex-direction: column; gap: 4px; max-height: 30%; overflow-y: auto; padding: 0 12px 8px; }
+.pi-agent-queue:empty { display: none; }
+.pi-agent-queued { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 2px 4px 2px 10px; border: 1px dashed var(--background-modifier-border-hover); border-radius: var(--radius-m); color: var(--text-muted); font-size: var(--font-ui-small); }
+.pi-agent-queued-label { font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); }
+.pi-agent-queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-assistant { position: relative; }
 .pi-agent-markdown { overflow-wrap: anywhere; }
 .pi-agent-markdown > :first-child { margin-top: 0; }
@@ -43,14 +48,47 @@
 .pi-agent-tool-name { font-weight: 600; color: var(--text-normal); }
 .pi-agent-tool-args { font-family: var(--font-monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-tool.is-error summary, .pi-agent-notice { color: var(--text-error); }
+.pi-agent-changes { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); font-size: var(--font-ui-smaller); }
+.pi-agent-changes-title { padding: 6px 10px; color: var(--text-muted); }
+.pi-agent-change { border-top: 1px solid var(--background-modifier-border); }
+.pi-agent-change summary { display: flex; align-items: center; gap: 6px; padding: 4px 6px; list-style: none; cursor: pointer; }
+.pi-agent-change summary::-webkit-details-marker { display: none; }
+.pi-agent-change summary:hover { background: var(--background-modifier-hover); }
+.pi-agent-change-chevron { display: flex; flex-shrink: 0; color: var(--text-faint); }
+.pi-agent-change-chevron svg { width: 14px; height: 14px; }
+.pi-agent-change[open] .pi-agent-change-chevron { transform: rotate(90deg); }
+.pi-agent-change-path { font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-change-new { color: var(--text-muted); }
+.pi-agent-change-added { color: var(--text-success); }
+.pi-agent-change-removed { color: var(--text-error); }
+.pi-agent-change-buttons { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; cursor: default; }
+.pi-agent-change-buttons button:not(.clickable-icon) { height: 22px; padding: 0 8px; font-size: var(--font-ui-smaller); }
+.pi-agent-change-buttons svg { width: 14px; height: 14px; }
+.pi-agent-change-undone { color: var(--text-muted); padding: 0 6px; }
+.pi-agent-change.is-undone .pi-agent-change-path { color: var(--text-muted); text-decoration: line-through; }
+.pi-agent-diff { max-height: 320px; overflow-y: auto; padding: 4px 0; border-top: 1px solid var(--background-modifier-border); font-family: var(--font-monospace); user-select: text; }
+.pi-agent-diff > div { padding: 0 10px 0 calc(10px + 2ch); text-indent: -2ch; min-height: 1.5em; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-agent-diff > .is-added { background: rgba(var(--color-green-rgb), 0.12); }
+.pi-agent-diff > .is-removed { background: rgba(var(--color-red-rgb), 0.12); }
+.pi-agent-diff > .is-gap { color: var(--text-faint); }
 .pi-agent-notice { background: rgba(var(--color-red-rgb), 0.08); padding: 6px 8px; border-radius: var(--radius-s); align-items: flex-start; }
 .pi-agent-slash { display: none; position: absolute; left: 12px; right: 12px; bottom: 100%; max-height: 260px; overflow-y: auto; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); box-shadow: var(--shadow-s); padding: 4px; z-index: var(--layer-popover); }
 .pi-agent-slash.is-open { display: block; }
 .pi-agent-slash-item { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: var(--radius-s); cursor: pointer; }
 .pi-agent-slash-item.is-selected, .pi-agent-slash-item:hover { background: var(--background-modifier-hover); }
-.pi-agent-slash-label { flex-shrink: 0; max-width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-slash-label { font-family: var(--font-monospace); font-size: var(--font-ui-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-agent-slash-detail { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1 1 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pi-agent-composer { position: relative; padding: 12px; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 8px; }
+.pi-agent-composer.is-dropping textarea { border-color: var(--interactive-accent); }
+.pi-agent-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-agent-images:empty { display: none; }
+.pi-agent-images img { display: block; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); object-fit: cover; }
+.pi-agent-composer .pi-agent-images img { width: 64px; height: 64px; }
+.pi-agent-user .pi-agent-images { justify-content: flex-end; }
+.pi-agent-user .pi-agent-images img { height: 120px; min-width: 64px; max-width: 100%; }
+.pi-agent-user .pi-agent-images:not(:first-child) { margin-top: 6px; }
+.pi-agent-image { position: relative; }
+.pi-agent-image button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 2px; border-radius: 50%; background: var(--background-primary); border: 1px solid var(--background-modifier-border); }
 .pi-agent-composer textarea { resize: none; width: 100%; max-height: 240px; border-radius: var(--radius-m); }
 .pi-agent-footer { display: flex; align-items: center; gap: 8px; }
 .pi-agent-status { color: var(--text-muted); font-size: var(--font-ui-smaller); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

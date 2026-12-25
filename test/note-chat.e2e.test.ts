@@ -5,16 +5,19 @@ import { AgentClient, type AgentClientOptions } from "../src/agent-client";
 import { NoteChat } from "../src/note-chat";
 import type { ChatState, DialogRequest } from "../src/protocol";
 import { SessionIndex, type SessionRecord } from "../src/session-index";
+import { png } from "./png";
 import { fakePi, lastRole, lastUserText, type FakePi } from "./fake-pi";
 
 let pi: FakePi;
+let finishSlowAnswer: () => void;
 let records: SessionRecord[];
 const clients: AgentClient[] = [];
 
 beforeAll(async () => {
-	pi = await fakePi((body) => {
+	pi = await fakePi(async (body) => {
 		const asked = lastUserText(body);
 		if (asked.includes("<conversation>")) return { text: "Fruit was discussed." };
+		if (asked.includes("take your time")) await new Promise<void>((resolve) => (finishSlowAnswer = resolve));
 		if (asked.includes("write a todo") && lastRole(body) !== "tool") return { toolCall: "write", args: { path: "todo.md", content: "- buy milk" } };
 		if (asked.includes("which model")) return { text: `model ${String(body.model)}` };
 		if (asked.includes("ask me") && lastRole(body) !== "tool") return { toolCall: "confirm_edit" };
@@ -22,7 +25,7 @@ beforeAll(async () => {
 	});
 	const modelsFile = join(pi.agentDir, "models.json");
 	const config = JSON.parse(await readFile(modelsFile, "utf8"));
-	config.providers.fake.models.push({ id: "fake-2", reasoning: true });
+	config.providers.fake.models.push({ id: "fake-2", reasoning: true }, { id: "fake-eyes", input: ["text", "image"] });
 	await writeFile(modelsFile, JSON.stringify(config));
 	await writePluginProviders(config.providers.fake.baseUrl);
 	process.env.PI_CODING_AGENT_DIR = pi.agentDir;
@@ -204,6 +207,25 @@ it("summarizes a long conversation on request, and has nothing to summarize befo
 	await chat.dispose();
 }, 60_000);
 
+it("sends an image to the model and brings it back after the agent restarts", async () => {
+	const chat = chatWith(client(), () => ({ model: "fake/fake-eyes" }));
+	await chat.showNote("Images.md");
+	const image = png(3, 3);
+	await chat.send("", [image]);
+	await expect.poll(() => !chat.state.busy && chat.state.blocks.length, { timeout: 30_000 }).toBe(2);
+	expect(lastUserText(pi.requests.at(-1)!)).toContain(`data:image/png;base64,${image.data}`);
+	await chat.dispose();
+	for (const running of clients.splice(0)) await running.stop();
+
+	const agent = client();
+	const later = chatWith(agent);
+	await later.showNote("Images.md");
+	await expect.poll(() => later.state.blocks.length, { timeout: 30_000 }).toBe(2);
+	const [asked] = later.state.blocks;
+	expect(asked?.kind === "user" && (await agent.image(later.conversationId!, asked.images![0]!))).toEqual(image);
+	await later.dispose();
+}, 60_000);
+
 it("starts new conversations and quick prompts on the default model from the plugin settings", async () => {
 	const agent = client();
 	const chat = chatWith(agent, () => ({ model: "fake/fake-2" }));
@@ -281,5 +303,41 @@ it("opens the picked conversation even while its note is still loading its lates
 
 	expect(chat.current?.conversationId).toBe(older.conversationId);
 	await settle(chat, "answer to: older question");
+	await chat.dispose();
+}, 60_000);
+
+it("takes back one queued message, and the rest when pi is stopped", async () => {
+	const chat = chatWith(client());
+	await chat.showNote("Queue.md");
+	await chat.send("take your time");
+	await chat.send("one");
+	await chat.send("two");
+	await chat.send("three");
+	await expect.poll(() => chat.state.queued.map((message) => message.text), { timeout: 30_000 }).toEqual(["one", "two", "three"]);
+
+	expect(await chat.takeBack(chat.state.queued[1]!)).toEqual({ text: "two", images: [] });
+	await expect.poll(() => chat.state.queued.map((message) => message.text)).toEqual(["one", "three"]);
+	expect((await chat.stop()).map((draft) => draft.text)).toEqual(["one", "three"]);
+
+	await expect.poll(() => chat.state).toMatchObject({ busy: false, queued: [] });
+	expect(texts(chat.state)).toEqual(["take your time"]);
+	finishSlowAnswer();
+	await chat.dispose();
+}, 60_000);
+
+it("lists a note pi wrote in the chat and undoes it through the plugin's client", async () => {
+	await rm(join(pi.vault, "todo.md"), { force: true });
+	const agent = client();
+	const chat = chatWith(agent);
+	await chat.showNote("Undo.md");
+	await chat.send("write a todo");
+	const { blocks } = await settle(chat, "answer to: write a todo");
+	const last = blocks.at(-1);
+	expect(last).toMatchObject({ kind: "changes", changes: [{ path: "todo.md", created: true, undone: false, diff: ["+- buy milk"] }] });
+
+	await agent.undo(chat.conversationId!, last?.kind === "changes" ? last.changes[0]!.id : -1);
+
+	await expect.poll(() => chat.state.blocks.at(-1), { timeout: 30_000 }).toMatchObject({ kind: "changes", changes: [{ undone: true }] });
+	await expect(readFile(join(pi.vault, "todo.md"), "utf8")).rejects.toThrow("ENOENT");
 	await chat.dispose();
 }, 60_000);

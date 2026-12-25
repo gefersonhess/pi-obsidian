@@ -54,6 +54,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   chat, or collapses the right sidebar when the chat is already showing.
 - **Tall screens**: set *Open chat in* to *Below the note* and the chat opens in a split under the
   note instead of the right sidebar; *Toggle chat sidebar* then closes and reopens that split.
+- **Mention notes**: type `@` in the message box and part of a note's name or folder, then pick it with
+  Enter, Tab or a click. The message gets the note's path, which pi reads when it needs the note.
 - **Workflow mode**: with the pi-modes extension, the status line under the message box shows the
   conversation's mode (ask, plan, build…) once you switch it with `/ask`, `/build` and the like.
 - **Switch conversations**: the dropdown under the title lists the note's conversations; *+* starts a
@@ -66,6 +68,14 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   runs short, pi summarizes the earlier messages by itself; `/compact` does it on demand, and
   `/compact keep the decisions` says what the summary must keep. The chat marks the spot, and a click
   there shows the summary pi continues from. The summarized messages stay in the chat.
+- **Queued messages**: a message sent while pi is working waits above the message box, marked *Queued*,
+  and pi gets it when the current answer is done. Its **×** takes it back into the message box, and
+  stopping pi takes back all of them.
+- **Images**: paste or drop screenshots (PNG, JPEG, GIF or WebP, up to 5) into the message box to send them with the
+  message. Large ones are shrunk to what the model accepts, and a model that can't read images says so.
+- **Review and undo**: under each answer, the chat lists the files pi changed. Click one to see its diff, or *Undo* to
+  take pi's change back out. What you wrote elsewhere in the note since stays; if you edited the same lines, nothing is
+  changed and the chat says so. Undoing a note pi created deletes it.
 - **Delete conversations**: *Delete conversation…* in the dropdown, the *Delete the open conversation*
   command, or the trash icon in *Browse all conversations*. Each asks first.
 - **Quick prompt**: `Ctrl/Cmd + Shift + Space` (change it under Hotkeys). The prompt runs in a
@@ -81,6 +91,8 @@ with the same version (no `v` prefix). The Release workflow tests, builds and pu
   [pi-ask](https://www.npmjs.com/package/@pedro_klein/pi-ask). A pi plugin that also registers `ask_user`
   (and its slash commands) is left out of the chat, since its form is a terminal component; the helper log says so.
 - pi's own built-in system prompt text is not used; pi-durable writes its own around the sections above. Extensions can't register OAuth providers or virtual models; the rest of such an extension still loads.
+- The list of changed files covers pi's `write` and `edit` tools in the chat. Changes made through `bash`, by a pi plugin's own
+  tools or by a quick prompt aren't listed and can't be undone there.
 - Project-local `.pi/extensions` in the vault are not loaded.
 - pi-durable and the adapter are both marked experimental, so the helper pins exact versions.
 

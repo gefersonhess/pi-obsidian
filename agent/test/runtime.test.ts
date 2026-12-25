@@ -10,6 +10,7 @@ import type { ChatState } from "../../src/protocol";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Storage } from "@earendil-works/pi-durable";
 import { AgentRuntime, type AttachExtensions, type InputResult } from "../src/runtime";
+import { png } from "../../test/png";
 
 let vault: string;
 let faux: ReturnType<typeof fauxProvider>;
@@ -25,7 +26,7 @@ afterEach(async () => {
 	await rm(vault, { recursive: true, force: true });
 });
 
-async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider; storage?: Storage } = {}): Promise<AgentRuntime> {
+async function open(options: { attach?: AttachExtensions; db?: string; provider?: typeof faux.provider; storage?: Storage; expand?: (text: string) => string } = {}): Promise<AgentRuntime> {
 	const sessionDir = join(vault, ".pi-sessions");
 	const models = createModels();
 	models.setProvider(options.provider ?? faux.provider);
@@ -36,6 +37,7 @@ async function open(options: { attach?: AttachExtensions; db?: string; provider?
 		models,
 		model: { provider: model.provider, modelId: model.id },
 		attach: options.attach,
+		expand: options.expand,
 		sessionDir,
 	});
 	opened.push(runtime);
@@ -56,6 +58,17 @@ async function settledState(runtime: AgentRuntime, id: number, send: () => Promi
 	return state;
 }
 
+/** A response that keeps pi working until `release` is called. */
+function heldAnswer(text: string) {
+	let release!: () => void;
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const answer = async () => {
+		await released;
+		return fauxAssistantMessage(text);
+	};
+	return { answer, release };
+}
+
 describe("AgentRuntime", () => {
 	it("answers a prompt in a note's conversation", async () => {
 		faux.setResponses([fauxAssistantMessage("Hello from pi")]);
@@ -68,6 +81,76 @@ describe("AgentRuntime", () => {
 			{ kind: "user", text: "hi" },
 			{ kind: "assistant", text: "Hello from pi" },
 		]);
+	});
+
+	it("sends images with a message, and gives them back for the transcript", async () => {
+		let sent: unknown;
+		faux.setResponses([
+			(ctx) => {
+				sent = ctx.messages.at(-1)?.content;
+				return fauxAssistantMessage("two dots");
+			},
+			fauxAssistantMessage("one dot"),
+		]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		const [first, second] = [png(1, 1), png(2, 1)];
+
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "what are these", [first, second]));
+
+		expect(sent).toEqual([{ type: "text", text: "what are these" }, { type: "image", ...first }, { type: "image", ...second }]);
+		const [asked] = state.blocks;
+		expect(asked).toMatchObject({ kind: "user", text: "what are these" });
+		const refs = asked?.kind === "user" ? asked.images! : [];
+		expect(await Promise.all(refs.map((ref) => runtime.image(id, ref)))).toEqual([first, second]);
+
+		const later = await settledState(runtime, id, () => runtime.prompt(id, "", [first]));
+		expect(later.blocks.slice(2)).toEqual([
+			{ kind: "user", text: "", images: [expect.anything()] },
+			{ kind: "assistant", text: "one dot" },
+		]);
+	});
+
+	it("shrinks an image larger than the model takes", async () => {
+		faux.setResponses([fauxAssistantMessage("wide")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "look", [png(4000, 10)]));
+		const [asked] = state.blocks;
+		const { data } = await runtime.image(id, asked?.kind === "user" ? asked.images![0]! : { entryId: 0, index: 0 });
+		expect(Buffer.from(data, "base64").readUInt32BE(16)).toBe(2000);
+	});
+
+	it("refuses images the model can't read or that are damaged, and sends nothing", async () => {
+		faux = fauxProvider({ models: [{ id: "blind", input: ["text"] }, { id: "sighted" }] });
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		await expect(runtime.prompt(id, "look", [png(1, 1)])).rejects.toThrow("blind can't read images");
+		await runtime.configure(id, { model: `${faux.getModel().provider}/sighted` });
+		await expect(runtime.prompt(id, "look", [{ mimeType: "image/png", data: "bm90IGEgcG5n" }])).rejects.toThrow("An image is damaged");
+		let state: ChatState | undefined;
+		await (await runtime.watch(id, (now) => (state = now)))();
+		expect(state).toEqual({ blocks: [], queued: [], busy: false });
+	});
+
+	it("shows extensions a message's images and sends the ones they return", async () => {
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const [given, replaced] = [png(1, 1), png(2, 2)];
+		let seen: unknown;
+		const runtime = await open({
+			attach: async () => ({
+				input: async (text, options) => {
+					seen = options?.images;
+					return { action: "transform", text, images: [{ type: "image", ...replaced }] };
+				},
+				close: async () => undefined,
+			}),
+		});
+		const id = await runtime.conversation(undefined, "Note.md");
+		const state = await settledState(runtime, id, () => runtime.prompt(id, "look", [given]));
+		expect(seen).toEqual([{ type: "image", ...given }]);
+		const [asked] = state.blocks;
+		expect(await runtime.image(id, asked?.kind === "user" ? asked.images![0]! : { entryId: 0, index: 0 })).toEqual(replaced);
 	});
 
 	it("tells the model which note the conversation belongs to", async () => {
@@ -154,7 +237,7 @@ describe("AgentRuntime", () => {
 		const imported = await runtime.importSession(exported.path, "Other.md");
 		expect(imported).not.toBe(id);
 		const state = await settledState(runtime, imported, () => runtime.prompt(imported, "do you remember?"));
-		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "do you remember?", "I remember: yes"]);
+		expect(state.blocks.map((block) => block.text)).toEqual(["write a plan", "write plan.md", "Wrote the plan.", "plan.md", "do you remember?", "I remember: yes"]);
 	});
 
 	it("rewrites a passage as asked and answers with only the new text", async () => {
@@ -329,7 +412,7 @@ describe("AgentRuntime", () => {
 
 		expect(await readFile(join(vault, "Inbox/todo.md"), "utf8")).toBe("- milk");
 		expect(state.blocks).toContainEqual(expect.objectContaining({ kind: "tool", text: "write Inbox/todo.md", status: "done" }));
-		expect(state.blocks.at(-1)).toEqual({ kind: "assistant", text: "Wrote it" });
+		expect(state.blocks).toContainEqual({ kind: "assistant", text: "Wrote it" });
 	});
 
 	it("returns a quick prompt's answer after acting on the vault", async () => {
@@ -364,6 +447,62 @@ describe("AgentRuntime", () => {
 
 		expect(seen).toHaveLength(1);
 		expect(seen[0]).toContain("rewritten");
+	});
+
+	it("queues messages sent while pi is working, sends them in order, and lets one be taken back", async () => {
+		const { answer, release } = heldAnswer("first done");
+		faux.setResponses([answer, fauxAssistantMessage("third done")]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		let state!: ChatState;
+		await runtime.watch(id, (next) => (state = next));
+		await runtime.prompt(id, "first");
+		await runtime.prompt(id, "second");
+		await runtime.prompt(id, "third");
+
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["second", "third"]);
+		expect(state.blocks.map((block) => block.text)).toEqual(["first"]);
+		const second = state.queued[0]!.id;
+		expect(await runtime.unqueue(id, second)).toEqual([]);
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["third"]);
+
+		release();
+		await expect.poll(() => state.blocks.map((block) => block.text)).toEqual(["first", "first done", "third", "third done"]);
+		expect(state.queued).toEqual([]);
+		expect(await runtime.unqueue(id, second)).toBeUndefined();
+	});
+
+	it("gives back the images of a queued message that is taken back", async () => {
+		faux = fauxProvider({ models: [{ id: "seeing", input: ["text", "image"] }] });
+		const { answer, release } = heldAnswer("first done");
+		faux.setResponses([answer]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		let state!: ChatState;
+		await runtime.watch(id, (next) => (state = next));
+		await runtime.prompt(id, "first");
+		await runtime.prompt(id, "look", [png(1, 1), png(2, 1)]);
+		await expect.poll(() => state.queued).toEqual([{ id: expect.any(Number), text: "look", images: 2 }]);
+
+		expect(await runtime.unqueue(id, state.queued[0]!.id)).toEqual([png(1, 1), png(2, 1)]);
+
+		await expect.poll(() => state.queued).toEqual([]);
+		release();
+	});
+
+	it("shows a queued prompt template as it was typed", async () => {
+		const { answer, release } = heldAnswer("first done");
+		faux.setResponses([answer, (ctx) => fauxAssistantMessage(JSON.stringify(ctx.messages.at(-1)).includes("a long template") ? "expanded" : "typed")]);
+		const runtime = await open({ expand: (text) => text.replace("/template", "a long template") });
+		const id = await runtime.conversation(undefined, "Note.md");
+		let state!: ChatState;
+		await runtime.watch(id, (next) => (state = next));
+		await runtime.prompt(id, "first");
+		await runtime.prompt(id, "/template now");
+
+		await expect.poll(() => state.queued.map((message) => message.text)).toEqual(["/template now"]);
+		release();
+		await expect.poll(() => state.blocks.at(-1)?.text).toBe("expanded");
 	});
 
 	it("reports when its conversations database fails", async () => {
