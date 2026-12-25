@@ -8,7 +8,7 @@ export interface SlashSources {
 }
 
 export type SlashAction =
-	| { kind: "complete"; text: string }
+	| { kind: "complete"; text: string; caret?: number }
 	| { kind: "model"; model: string }
 	| { kind: "thinking"; level: string }
 	| { kind: "new" };

@@ -1,10 +1,14 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
+import { dataUrl } from "./attachments";
+import { changesEl } from "./changes";
 import { ChoiceModal } from "./choice-modal";
-import { DEFAULT_THINKING_LEVEL, type Block, type QueuedMessage } from "./protocol";
+import { ImageTray } from "./image-tray";
+import { DEFAULT_THINKING_LEVEL, type Block, type MessageDraft, type NoteChange, type QueuedMessage } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
+import { mentionSuggestions } from "./note-mentions";
 import { conversationName, noteName, type SessionRecord } from "./session-index";
 
 export const CHAT_VIEW = "pi-agent-chat";
@@ -21,7 +25,9 @@ export class ChatView extends ItemView {
 	private renderedQueue = "[]";
 	private rendered: { key: string; el: HTMLElement }[] = [];
 	private openTools = new Set<number>();
+	private openChanges = new Set<number>();
 	private shownConversation: number | undefined;
+	private tray!: ImageTray;
 	private inputEl!: HTMLTextAreaElement;
 	private sendEl!: HTMLButtonElement;
 	private statusEl!: HTMLElement;
@@ -75,8 +81,9 @@ export class ChatView extends ItemView {
 		this.queueEl = root.createDiv({ cls: "pi-agent-queue", attr: { "aria-label": "Queued messages" } });
 
 		const composer = root.createDiv("pi-agent-composer");
-		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Commands" } });
-		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands", "aria-label": "Message pi" } });
+		this.menuEl = composer.createDiv({ cls: "pi-agent-slash", attr: { role: "listbox", "aria-label": "Suggestions" } });
+		this.tray = new ImageTray(composer);
+		this.inputEl = composer.createEl("textarea", { attr: { rows: "2", placeholder: "Ask pi… Type / for commands, @ for notes", "aria-label": "Message pi" } });
 		this.inputEl.oninput = () => {
 			this.fitInput();
 			this.updateMenu();
@@ -189,17 +196,19 @@ export class ChatView extends ItemView {
 
 	private async send(): Promise<void> {
 		const text = this.inputEl.value.trim();
-		if (!text) return;
+		if (!text && this.tray.empty) return;
 		const command = /^\/(model|thinking|new)\b/.exec(text)?.[1];
 		if (command) {
 			new Notice(command === "new" ? "pi: pick /new from the menu." : `pi: no ${command === "model" ? "model" : "thinking level"} matches "${text.slice(command.length + 2)}".`);
 			return;
 		}
+		const images = this.tray.take();
 		this.inputEl.value = "";
 		this.fitInput();
 		try {
-			await this.chat.send(text);
+			await this.chat.send(text, await Promise.all(images.map((image) => image.content)));
 		} catch (error) {
+			this.tray.restore(images);
 			this.inputEl.value = text;
 			this.fitInput();
 			new Notice(`pi: ${(error as Error).message}`);
@@ -216,16 +225,18 @@ export class ChatView extends ItemView {
 
 	private async takeBack(message: QueuedMessage): Promise<void> {
 		try {
-			if (await this.chat.takeBack(message)) this.returnToInput([message.text]);
+			const draft = await this.chat.takeBack(message);
+			if (draft) this.returnToInput([draft]);
 			else new Notice("pi already started on that message.");
 		} catch (error) {
 			new Notice(`pi: ${(error as Error).message}`);
 		}
 	}
 
-	private returnToInput(messages: string[]): void {
-		if (messages.length === 0) return;
-		const text = messages.join("\n\n");
+	private returnToInput(messages: MessageDraft[]): void {
+		this.tray.restore(messages.flatMap(({ images }) => images.map((image) => ({ name: "image", content: Promise.resolve(image) }))));
+		const text = messages.flatMap((message) => message.text || []).join("\n\n");
+		if (!text) return;
 		this.prefill(this.inputEl.value ? `${text}\n\n` : text);
 	}
 
@@ -245,14 +256,17 @@ export class ChatView extends ItemView {
 	private updateMenu(): void {
 		if (this.models.length === 0 && this.ready && this.inputEl.value.startsWith("/model")) this.loadModels();
 		const resources = this.ready?.resources;
-		this.suggestions =
+		const items =
 			slashSuggestions(this.inputEl.value, {
 				models: this.models,
 				thinkingLevels: this.chat.settings?.thinkingLevels ?? THINKING_LEVELS,
 				skills: resources?.skills ?? [],
 				prompts: resources?.prompts ?? [],
 				commands: this.ready?.commands,
-			}) ?? [];
+			}) ??
+			mentionSuggestions(this.inputEl.value, this.inputEl.selectionStart, this.app.vault.getMarkdownFiles()) ??
+			[];
+		this.suggestions = items.slice(0, 50);
 		this.selected = 0;
 		this.renderMenu();
 	}
@@ -265,7 +279,7 @@ export class ChatView extends ItemView {
 	private renderMenu(): void {
 		this.menuEl.empty();
 		this.menuEl.toggleClass("is-open", this.suggestions.length > 0);
-		this.suggestions.slice(0, 50).forEach((item, index) => {
+		this.suggestions.forEach((item, index) => {
 			const row = this.menuEl.createDiv({ cls: "pi-agent-slash-item", attr: { role: "option", "aria-selected": String(index === this.selected) } });
 			row.toggleClass("is-selected", index === this.selected);
 			row.createSpan({ cls: "pi-agent-slash-label", text: item.label });
@@ -282,6 +296,9 @@ export class ChatView extends ItemView {
 		const { action } = item;
 		if (action.kind === "complete") {
 			this.inputEl.value = action.text;
+			const caret = action.caret ?? action.text.length;
+			this.inputEl.setSelectionRange(caret, caret);
+			this.fitInput();
 			this.updateMenu();
 			this.inputEl.focus();
 			return;
@@ -369,7 +386,8 @@ export class ChatView extends ItemView {
 		for (const message of queued) {
 			const row = this.queueEl.createDiv("pi-agent-queued");
 			row.createSpan({ cls: "pi-agent-queued-label", text: "Queued" });
-			row.createSpan({ cls: "pi-agent-queued-text", text: message.text, attr: { title: message.text } });
+			const images = message.images && `${message.images} ${message.images === 1 ? "image" : "images"}`;
+			row.createSpan({ cls: "pi-agent-queued-text", text: [message.text, images].filter(Boolean).join(" · "), attr: { title: message.text } });
 			const back = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Take back" } });
 			setIcon(back, "x");
 			back.onclick = () => void this.takeBack(message);
@@ -479,13 +497,38 @@ export class ChatView extends ItemView {
 		} else if (blocks.length === 0) {
 			this.trailerEl.addClass("pi-agent-empty");
 			this.trailerEl.createDiv({ text: `Ask about ${this.chat.notePath ? "this note" : "your vault"}.` });
-			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template. Shift+Enter adds a line." });
+			this.trailerEl.createDiv({ text: "Type / to pick the model, thinking level, a skill or a prompt template, and @ to mention a note. Shift+Enter adds a line." });
 		}
 		if (atBottom) el.scrollTop = el.scrollHeight;
 	}
 
+	private userEl({ text, images = [] }: Extract<Block, { kind: "user" }>): HTMLElement {
+		const el = createDiv("pi-agent-user");
+		if (text) el.createDiv({ text });
+		if (images.length === 0) return el;
+		const row = el.createDiv("pi-agent-images");
+		images.forEach((ref, index) => {
+			const img = row.createEl("img", { attr: { alt: `Image ${index + 1} sent with this message` } });
+			void this.plugin.agent
+				.image(this.chat.conversationId!, ref)
+				.then((image) => (img.src = dataUrl(image)))
+				.catch((error: Error) => img.setAttr("title", error.message));
+		});
+		return el;
+	}
+
+	private async undo(change: NoteChange): Promise<boolean> {
+		try {
+			await this.plugin.agent.undo(this.shownConversation!, change.id);
+			return true;
+		} catch (error) {
+			new Notice(`pi: couldn't undo: ${(error as Error).message}`);
+			return false;
+		}
+	}
+
 	private blockEl(block: Block, index: number): HTMLElement {
-		if (block.kind === "user") return createDiv({ cls: "pi-agent-user", text: block.text });
+		if (block.kind === "user") return this.userEl(block);
 		if (block.kind === "tool") {
 			const el = createEl("details", { cls: `pi-agent-tool is-${block.status}` });
 			el.open = this.openTools.has(index);
@@ -506,6 +549,12 @@ export class ChatView extends ItemView {
 			setIcon(el.createSpan("pi-agent-tool-icon"), "alert-triangle");
 			el.createSpan({ text: block.text });
 			return el;
+		}
+		if (block.kind === "changes") {
+			return changesEl(block.changes, this.openChanges, {
+				open: (path) => void this.plugin.openNote(path),
+				undo: (change) => this.undo(change),
+			});
 		}
 		const el = createDiv("pi-agent-assistant");
 		void MarkdownRenderer.render(this.app, block.text, el.createDiv("pi-agent-markdown markdown-rendered"), this.chat.notePath ?? "", this);

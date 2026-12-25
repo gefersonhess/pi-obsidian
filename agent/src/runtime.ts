@@ -6,6 +6,7 @@ import {
 	MemoryStorage,
 	type Conversation,
 	type ConversationId,
+	type EntryId,
 	type Extension,
 	type ModelRef,
 	type Registry,
@@ -15,19 +16,22 @@ import {
 	UserEntry,
 } from "@earendil-works/pi-durable";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels, type ImageContent, type ModelThinkingLevel, type Models, type UserMessage } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type SettingsChange, type TerminalSession } from "../../src/protocol";
-import { chatState, lastAnswer } from "./blocks";
+import { fitImage } from "@earendil-works/pi-durable/images/fit";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import { CodingTools, imageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type ImageAttachment, type ImageRef, type SettingsChange, type TerminalSession } from "../../src/protocol";
+import { chatState, findChange, imagesOf, lastAnswer, queuedImages } from "./blocks";
+import { recordNoteChanges, undoChange, UndoEntry } from "./note-changes";
 
 const context = BACKGROUND_CONTEXT;
 const WATCH_WINDOW = { min: 200, max: 400 };
 
-export type InputResult = { action: "continue" } | { action: "transform"; text: string } | { action: "handled" };
+export type InputResult = { action: "continue" } | { action: "transform"; text: string; images?: ImageContent[] } | { action: "handled" };
 
 export interface AttachedExtensions {
-	input(text: string): Promise<InputResult>;
+	input(text: string, options?: { images?: readonly ImageContent[] }): Promise<InputResult>;
 	/** Runs the extension slash command `name`; false when no extension has it. */
 	command?(name: string, args: string): Promise<boolean>;
 	close(): Promise<void>;
@@ -65,12 +69,13 @@ export class AgentRuntime {
 	private constructor(
 		private readonly options: RuntimeOptions,
 		private readonly main: Workspace,
+		private readonly images: ImageProcessor,
 	) {}
 
 	static async open(options: RuntimeOptions): Promise<AgentRuntime> {
 		const main = await openWorkspace(options, options.storage);
 		main.harness.resume();
-		return new AgentRuntime(options, main);
+		return new AgentRuntime(options, main, await createNodePiImages());
 	}
 
 	/** Calls `listener` with the error if the conversations database fails, after which nothing here works. */
@@ -104,10 +109,11 @@ export class AgentRuntime {
 		};
 	}
 
-	async prompt(id: number, text: string): Promise<void> {
+	async prompt(id: number, text: string, images: ImageAttachment[] = []): Promise<void> {
 		const conversation = await this.get(id);
+		const fitted = images.length > 0 ? await this.fit(conversation, images) : [];
 		const extensions = await this.extensions(this.main, conversation);
-		const content = await this.input(extensions, text);
+		const content = await this.input(extensions, text, fitted);
 		if (content === undefined) return;
 		await conversation.commit(async (tx) => {
 			const submission = await conversation.admit(tx, { type: "input", content });
@@ -115,9 +121,20 @@ export class AgentRuntime {
 		}, context);
 	}
 
-	/** Takes a queued message back; false when pi already started on it. */
-	async unqueue(id: number, messageId: number): Promise<boolean> {
-		return (await this.main.harness.abortSubmission(messageId as SubmissionId, context, id as ConversationId)) === "aborted";
+	/** Takes a queued message back and returns its images; undefined when pi already started on it. */
+	async unqueue(id: number, messageId: number): Promise<ImageAttachment[] | undefined> {
+		const images = queuedImages(await snapshot(await this.get(id)), messageId);
+		const outcome = await this.main.harness.abortSubmission(messageId as SubmissionId, context, id as ConversationId);
+		return outcome === "aborted" ? images : undefined;
+	}
+
+	/** An image sent earlier in conversation `id`. */
+	async image(id: number, { entryId, index }: ImageRef): Promise<ImageAttachment> {
+		const query = { minEntryId: entryId as EntryId, maxEntryId: entryId as EntryId };
+		const { items } = await (await this.get(id)).entries(query, 1, undefined, context);
+		const image = imagesOf(items[0]?.model)[index];
+		if (!image) throw new Error("The image is no longer in the conversation");
+		return image;
 	}
 
 	/** pi sessions started in the vault, as from pi in the terminal, newest first. */
@@ -191,6 +208,17 @@ export class AgentRuntime {
 		await (await this.get(id)).abort(context);
 	}
 
+	/** Takes one of the conversation's note changes back out of its file. */
+	async undo(id: number, changeId: number): Promise<void> {
+		const conversation = await this.get(id);
+		const view = await snapshot(conversation);
+		if (chatState(view).busy) throw new Error("pi is still working. Undo when it's done.");
+		const change = findChange(view, changeId);
+		if (!change) throw new Error("That change was already undone.");
+		await undoChange(this.options.vault, change);
+		await conversation.commit((tx) => tx.appendEntry(UndoEntry, conversation.id, { data: { changeId } }), context);
+	}
+
 	/** Runs `text` in a conversation that is thrown away afterwards, and returns its answer. */
 	async quick(text: string, notePath: string | undefined, model?: string): Promise<string> {
 		const scratch = await openWorkspace(this.options, new MemoryStorage());
@@ -244,14 +272,35 @@ export class AgentRuntime {
 		await this.main.harness.close(context);
 	}
 
-	private async input(extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined, text: string): Promise<string | undefined> {
+	/** `images` within the limits of the conversation's model: a provider rejects larger ones, now and on every later turn. */
+	private async fit(conversation: Conversation, images: ImageAttachment[]): Promise<ImageContent[]> {
+		const { model: ref } = await conversation.agent(context);
+		const model = ref && this.options.models.getModel(ref.provider, ref.modelId);
+		if (model && !model.input.includes("image")) throw new Error(`${model.id} can't read images. Pick another model or remove them.`);
+		return Promise.all(
+			images.map(async ({ mimeType, data }) => {
+				const result = await fitImage(Buffer.from(data, "base64"), mimeType, imageLimits(model), this.images);
+				if (result.kind === "omitted") throw new Error("An image is damaged or isn't a kind pi can read. Remove it and send again.");
+				return result.image;
+			}),
+		);
+	}
+
+	private async input(
+		extensions: Promise<AttachedExtensions> | AttachedExtensions | undefined,
+		text: string,
+		given: ImageContent[] = [],
+	): Promise<UserMessage["content"] | undefined> {
 		const attached = await extensions;
 		const [, name, args = ""] = /^\/(\S+)\s*([\s\S]*)$/.exec(text) ?? [];
 		if (name && attached?.command && (await attached.command(name, args))) return undefined;
-		const result = attached ? await attached.input(text) : { action: "continue" as const };
+		const result = attached ? await attached.input(text, given.length > 0 ? { images: given } : undefined) : { action: "continue" as const };
 		if (result.action === "handled") return undefined;
 		const content = result.action === "transform" ? result.text : text;
-		return this.options.expand ? this.options.expand(content) : content;
+		const images = (result.action === "transform" && result.images) || given;
+		const expanded = this.options.expand ? this.options.expand(content) : content;
+		if (images.length === 0) return expanded;
+		return [...(expanded ? [{ type: "text" as const, text: expanded }] : []), ...images];
 	}
 
 	private agent(instructions: string, model?: string) {
@@ -278,9 +327,15 @@ export class AgentRuntime {
 	}
 }
 
+async function snapshot(conversation: Conversation) {
+	const watch = await conversation.watch(context, WATCH_WINDOW);
+	await watch.stop();
+	return watch.value;
+}
+
 async function openWorkspace(options: RuntimeOptions, storage: Storage): Promise<Workspace> {
 	const registry = createRegistry();
-	const extensions = [CodingTools, ...(options.extensions ?? [])];
+	const extensions = [CodingTools, ...(options.extensions ?? []), recordNoteChanges(options.vault)];
 	for (const extension of extensions) registry.install(extension);
 	const harness = await Harness.open(
 		storage,
@@ -301,6 +356,7 @@ function noteInstructions(vault: string, notePath: string): string {
 		notePath
 			? `This conversation belongs to the note "${notePath}". When the user says "this note", they mean that file; read it before answering about it.`
 			: "This conversation is about the vault as a whole, not one note.",
+		'The user mentions a note as @path, or @"path" when it has spaces. The @ and the quotes are not part of the path.',
 	].join("\n");
 }
 

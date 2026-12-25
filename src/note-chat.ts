@@ -1,11 +1,11 @@
-import type { ChatState, ConversationSettings, QueuedMessage, SettingsChange } from "./protocol";
+import type { ChatState, ConversationSettings, ImageAttachment, MessageDraft, QueuedMessage, SettingsChange } from "./protocol";
 import type { SessionIndex, SessionRecord } from "./session-index";
 
 export interface AgentPort {
 	conversation(conversationId: number | undefined, notePath: string): Promise<number>;
 	watch(conversationId: number, listener: (state: ChatState) => void): Promise<() => Promise<void>>;
-	prompt(conversationId: number, text: string): Promise<unknown>;
-	unqueue(conversationId: number, messageId: number): Promise<boolean>;
+	prompt(conversationId: number, text: string, images: ImageAttachment[]): Promise<unknown>;
+	unqueue(conversationId: number, messageId: number): Promise<ImageAttachment[] | undefined>;
 	abort(conversationId: number): Promise<unknown>;
 	settings(conversationId: number): Promise<ConversationSettings>;
 	configure(conversationId: number, change: SettingsChange): Promise<ConversationSettings>;
@@ -76,9 +76,9 @@ export class NoteChat {
 		else this.changed();
 	}
 
-	async send(text: string): Promise<void> {
+	async send(text: string, images: ImageAttachment[] = []): Promise<void> {
 		const notePath = this.notePath ?? "";
-		if (!text.trim()) return;
+		if (!text.trim() && images.length === 0) return;
 		if (this.conversationId === undefined || !this.unwatch) {
 			const created = this.conversationId === undefined;
 			const id = await this.agent.conversation(this.conversationId, notePath);
@@ -90,7 +90,7 @@ export class NoteChat {
 		}
 		this.sessions.recordPrompt(this.conversationId!, text);
 		this.changed();
-		await this.agent.prompt(this.conversationId!, text);
+		await this.agent.prompt(this.conversationId!, text, images);
 	}
 
 	/** Changes the model or thinking level of the selected conversation, or of the next one created. */
@@ -105,19 +105,19 @@ export class NoteChat {
 		this.changed();
 	}
 
-	/** Withdraws a queued message; false when pi already started on it. */
-	async takeBack(message: QueuedMessage): Promise<boolean> {
-		return this.conversationId !== undefined && this.agent.unqueue(this.conversationId, message.id);
+	/** Withdraws a queued message; undefined when pi already started on it. */
+	async takeBack({ id, text }: QueuedMessage): Promise<MessageDraft | undefined> {
+		const images = this.conversationId === undefined ? undefined : await this.agent.unqueue(this.conversationId, id);
+		return images && { text, images };
 	}
 
 	/** Stops pi and returns the queued messages it withdrew, which stopping would otherwise drop. */
-	async stop(): Promise<string[]> {
+	async stop(): Promise<MessageDraft[]> {
 		const id = this.conversationId;
 		if (id === undefined) return [];
-		const queued = this.state.queued;
-		const withdrawn = await Promise.all(queued.map((message) => this.agent.unqueue(id, message.id)));
+		const withdrawn = await Promise.all(this.state.queued.map((message) => this.takeBack(message)));
 		await this.agent.abort(id);
-		return queued.filter((_, index) => withdrawn[index]).map((message) => message.text);
+		return withdrawn.filter((draft) => draft !== undefined);
 	}
 
 	async dispose(): Promise<void> {
