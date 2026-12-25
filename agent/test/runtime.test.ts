@@ -208,6 +208,33 @@ describe("AgentRuntime", () => {
 		expect(await second.settings(id)).toMatchObject({ model: `${provider}/big`, thinkingLevel: "high" });
 	});
 
+	it("thinks at medium by default, in conversations, quick prompts and rewrites", async () => {
+		faux = fauxProvider({ models: [{ id: "thinker", reasoning: true }] });
+		const levels: unknown[] = [];
+		const answer = (_context: unknown, options: unknown) => {
+			levels.push((options as { reasoning?: string }).reasoning);
+			return fauxAssistantMessage("ok");
+		};
+		faux.setResponses([answer, answer, answer]);
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		expect(await runtime.settings(id)).toMatchObject({ thinkingLevel: "medium" });
+
+		await settledState(runtime, id, () => runtime.prompt(id, "hi"));
+		await runtime.quick("hi", "Note.md");
+		await runtime.rewrite("text", "shorter", "Note.md");
+
+		expect(levels).toEqual(["medium", "medium", "medium"]);
+	});
+
+	it("shows thinking off on a model that can't think, and medium after switching to one that can", async () => {
+		faux = fauxProvider({ models: [{ id: "small" }, { id: "big", reasoning: true }] });
+		const runtime = await open();
+		const id = await runtime.conversation(undefined, "Note.md");
+		expect(await runtime.settings(id)).toMatchObject({ thinkingLevel: "off" });
+		expect(await runtime.configure(id, { model: `${faux.getModel().provider}/big` })).toMatchObject({ thinkingLevel: "medium" });
+	});
+
 	it("starts a new conversation for an unknown id", async () => {
 		const runtime = await open();
 		const id = await runtime.conversation(999_999, "Note.md");

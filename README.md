@@ -12,6 +12,7 @@ The helper:
 - opens a pi-durable harness on `data/conversations.sqlite` in the plugin folder,
 - reads your pi config from `~/.pi/agent` (or `PI_CODING_AGENT_DIR`): logins (`auth.json`), custom
   models (`models.json`), and the default model from `settings.json`,
+- starts conversations and quick prompts at medium thinking, or the nearest level the model supports,
 - loads your pi plugins (the `packages` and `extensions` in `settings.json`, and everything in
   `~/.pi/agent/extensions/`) through
   [`@elflodge/pi-durable-extension-adapter`](https://www.npmjs.com/package/@elflodge/pi-durable-extension-adapter),

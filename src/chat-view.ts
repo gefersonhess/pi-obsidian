@@ -1,7 +1,7 @@
 import { ItemView, MarkdownRenderer, Menu, Modal, Notice, setIcon, type App, type TFile, type WorkspaceLeaf } from "obsidian";
 import type { ReadyInfo } from "./agent-client";
 import { ChoiceModal } from "./choice-modal";
-import type { Block } from "./protocol";
+import { DEFAULT_THINKING_LEVEL, type Block } from "./protocol";
 import { type SlashItem, slashSuggestions } from "./slash-commands";
 import type PiAgentPlugin from "./main";
 import { NoteChat } from "./note-chat";
@@ -271,7 +271,7 @@ export class ChatView extends ItemView {
 	}
 
 	private thinking(): string {
-		return this.chat.settings?.thinkingLevel ?? this.chat.pending.thinkingLevel ?? "default";
+		return this.chat.settings?.thinkingLevel ?? this.chat.pending.thinkingLevel ?? DEFAULT_THINKING_LEVEL;
 	}
 
 	private where(): string {

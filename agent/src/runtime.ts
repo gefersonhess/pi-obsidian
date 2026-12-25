@@ -14,10 +14,10 @@ import {
 	UserEntry,
 } from "@earendil-works/pi-durable";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels, type ModelThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import type { ChatState, ConversationSettings, SettingsChange, TerminalSession } from "../../src/protocol";
+import { DEFAULT_THINKING_LEVEL, type ChatState, type ConversationSettings, type SettingsChange, type TerminalSession } from "../../src/protocol";
 import { chatState, lastAnswer } from "./blocks";
 
 const context = BACKGROUND_CONTEXT;
@@ -159,7 +159,7 @@ export class AgentRuntime {
 		const model = agent.model && this.options.models.getModel(agent.model.provider, agent.model.modelId);
 		return {
 			model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : null,
-			thinkingLevel: agent.thinkingLevel,
+			thinkingLevel: model ? clampThinkingLevel(model, agent.thinkingLevel) : agent.thinkingLevel,
 			thinkingLevels: model ? getSupportedThinkingLevels(model) : [agent.thinkingLevel],
 		};
 	}
@@ -244,7 +244,7 @@ export class AgentRuntime {
 
 	private agent(instructions: string, model?: string) {
 		const ref = model ? modelRef(model) : this.options.model;
-		return { instructions, cwd: this.options.vault, ...(ref ? { model: ref } : {}) };
+		return { instructions, cwd: this.options.vault, thinkingLevel: DEFAULT_THINKING_LEVEL, ...(ref ? { model: ref } : {}) };
 	}
 
 	private async get(id: number): Promise<Conversation> {
